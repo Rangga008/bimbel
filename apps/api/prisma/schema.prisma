@@ -1599,7 +1599,7 @@ model ExamItem {
   question Question @relation(fields: [questionId], references: [id], onDelete: Restrict)
   subtes   ExamSubtes? @relation(fields: [subtesId], references: [id], onDelete: SetNull)
 
-  @@unique([examId, questionId])
+  @@unique([examId, subtesId, questionId])
   @@index([examId])
   @@index([questionId])
   @@index([subtesId])

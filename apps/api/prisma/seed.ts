@@ -436,6 +436,30 @@ function pickOptions<T>(options: T[]): [T, T, T] {
   return [options[0], options[1] ?? options[0], options[2] ?? options[0]];
 }
 
+// Upsert exam item tanpa bergantung pada compound unique (subtesId nullable
+// membuatnya tidak bisa dipakai di where unik Prisma). Cari kemunculan pertama
+// lalu update/create — idempoten untuk reseed.
+async function upsertExamItem(
+  examId: string,
+  questionId: string,
+  data: { sortOrder: number; points: number },
+  updateData?: Record<string, unknown>,
+) {
+  const existing = await prisma.examItem.findFirst({
+    where: { examId, questionId, subtesId: null },
+  });
+  if (existing) {
+    await prisma.examItem.update({
+      where: { id: existing.id },
+      data: updateData ?? {},
+    });
+  } else {
+    await prisma.examItem.create({
+      data: { examId, questionId, ...data },
+    });
+  }
+}
+
 async function main() {
   const permissionCodes = Object.values(PERMISSION_CODES) as string[];
   const permissionsByCode = new Map<string, { id: string }>();
@@ -1566,11 +1590,7 @@ async function main() {
   const exam3QuestionIds = seedQuestionDefs.map((q) => q.id);
   for (const [i, qid] of exam3QuestionIds.entries()) {
     const qMeta = seedQuestions.get(qid);
-    await prisma.examItem.upsert({
-      where: { examId_questionId: { examId: exam3.id, questionId: qid } },
-      create: { examId: exam3.id, questionId: qid, sortOrder: i, points: qMeta?.points ?? 1 },
-      update: { sortOrder: i },
-    });
+    await upsertExamItem(exam3.id, qid, { sortOrder: i, points: qMeta?.points ?? 1 }, { sortOrder: i });
   }
 
   // Attempt exam3 untuk 5 siswa — jawaban deterministik campur benar/salah
@@ -1653,11 +1673,7 @@ async function main() {
   });
   for (const [i, qid] of exam3QuestionIds.entries()) {
     const qMeta = seedQuestions.get(qid);
-    await prisma.examItem.upsert({
-      where: { examId_questionId: { examId: exam4.id, questionId: qid } },
-      create: { examId: exam4.id, questionId: qid, sortOrder: i, points: qMeta?.points ?? 1 },
-      update: { sortOrder: i },
-    });
+    await upsertExamItem(exam4.id, qid, { sortOrder: i, points: qMeta?.points ?? 1 }, { sortOrder: i });
   }
 
   const exam5Start = new Date(now);
@@ -1690,11 +1706,7 @@ async function main() {
     .filter((id): id is string => Boolean(id));
   for (const [i, qid] of exam5QuestionIds.entries()) {
     const qMeta = seedQuestions.get(qid);
-    await prisma.examItem.upsert({
-      where: { examId_questionId: { examId: exam5.id, questionId: qid } },
-      create: { examId: exam5.id, questionId: qid, sortOrder: i, points: qMeta?.points ?? 1 },
-      update: { sortOrder: i },
-    });
+    await upsertExamItem(exam5.id, qid, { sortOrder: i, points: qMeta?.points ?? 1 }, { sortOrder: i });
   }
 
   // Attempt untuk TKA & TKD — pola jawaban sama seperti TO campuran.
@@ -2161,21 +2173,9 @@ async function main() {
   });
 
   // Tambahkan soal ke ujian 1
-  await prisma.examItem.upsert({
-    where: { examId_questionId: { examId: exam1.id, questionId: question1.id } },
-    create: { examId: exam1.id, questionId: question1.id, sortOrder: 0, points: 1 },
-    update: {},
-  });
-  await prisma.examItem.upsert({
-    where: { examId_questionId: { examId: exam1.id, questionId: question2.id } },
-    create: { examId: exam1.id, questionId: question2.id, sortOrder: 1, points: 2 },
-    update: {},
-  });
-  await prisma.examItem.upsert({
-    where: { examId_questionId: { examId: exam1.id, questionId: question3.id } },
-    create: { examId: exam1.id, questionId: question3.id, sortOrder: 2, points: 3 },
-    update: {},
-  });
+  await upsertExamItem(exam1.id, question1.id, { sortOrder: 0, points: 1 });
+  await upsertExamItem(exam1.id, question2.id, { sortOrder: 1, points: 2 });
+  await upsertExamItem(exam1.id, question3.id, { sortOrder: 2, points: 3 });
 
   const exam2Start = new Date(now);
   exam2Start.setDate(exam2Start.getDate() - 5);
@@ -2199,21 +2199,9 @@ async function main() {
   });
 
   // Tambahkan soal ke ujian 2 (soal yang sama untuk demo)
-  await prisma.examItem.upsert({
-    where: { examId_questionId: { examId: exam2.id, questionId: question1.id } },
-    create: { examId: exam2.id, questionId: question1.id, sortOrder: 0, points: 1 },
-    update: {},
-  });
-  await prisma.examItem.upsert({
-    where: { examId_questionId: { examId: exam2.id, questionId: question2.id } },
-    create: { examId: exam2.id, questionId: question2.id, sortOrder: 1, points: 2 },
-    update: {},
-  });
-  await prisma.examItem.upsert({
-    where: { examId_questionId: { examId: exam2.id, questionId: question3.id } },
-    create: { examId: exam2.id, questionId: question3.id, sortOrder: 2, points: 3 },
-    update: {},
-  });
+  await upsertExamItem(exam2.id, question1.id, { sortOrder: 0, points: 1 });
+  await upsertExamItem(exam2.id, question2.id, { sortOrder: 1, points: 2 });
+  await upsertExamItem(exam2.id, question3.id, { sortOrder: 2, points: 3 });
 
   // Buat attempt untuk 3 siswa pertama (untuk DoD: ≥3 attempts per question)
   for (let i = 0; i < 3; i++) {

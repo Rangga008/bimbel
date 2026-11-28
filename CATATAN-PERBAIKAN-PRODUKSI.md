@@ -12,12 +12,22 @@ docker compose up -d --force-recreate api web
 curl -s http://localhost:3000/api/health   # harus {"status":"ok",...}
 ```
 
+PENTING — verifikasi migrasi ikut terpasang: setelah API start, cek log:
+```bash
+docker logs bimbel-api-1 2>&1 | grep -i migrat
+# harus ada "Applying migration `20261228000000_exam_items_unique_per_subtes`"
+# Kalau tertulis "No pending migrations" padahal migrasi itu belum ada di
+# tabel, berarti image build basi (cache builder docker) — ulangi dengan:
+docker compose build --no-cache api && docker compose up -d --force-recreate api
+```
+
 Perbaikan yang ikut di deploy ini:
 - Pencarian siswa/ortu/akun sekarang bisa pakai **nomor HP** (sebelumnya hanya nama/email — makanya nomor 082113165066 milik Fatima azzahra tidak ketemu padahal datanya ada).
 - Nominal angsuran tidak bisa lagi menjadi pecahan sen (0,33 dst) — semua dibulatkan rupiah bulat.
 - Input uang tahan terhadap nilai desimal data lama.
 - Hapus program tidak lagi ditolak untuk status PLACED yang tidak punya kelompok nyata.
 - Fix akun multi-role kehilangan data materi/soal/ujian.
+- Fix error 500 saat soal yang sama dipakai di dua subtes berbeda (import maupun tambah manual). Migrasi database `20261228000000_exam_items_unique_per_subtes` jalan otomatis saat container start — tidak perlu langkah manual.
 
 ## 2. Bersihkan data korup (invoice pecahan sen)
 

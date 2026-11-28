@@ -240,18 +240,29 @@ export class ExamsService {
     if (dto.items) {
       await tx.examItem.deleteMany({ where: { examId } });
       if (dto.items.length) {
-        await tx.examItem.createMany({
-          data: dto.items.map((it) => ({
+        // Soal yang sama boleh muncul di subtes BERBEDA (constraint unik per
+        // subtes), tetapi duplikat persis dalam subtes yang sama jelas
+        // kecelakaan input — rapikan diam-diam (pertahankan kemunculan
+        // pertama) daripada gagal 500 tanpa pesan yang jelas.
+        const seen = new Set<string>();
+        const rows = [];
+        for (const it of dto.items) {
+          const subtesId =
+            it.subtesIdx !== null && it.subtesIdx !== undefined
+              ? subtesRows[it.subtesIdx]?.id ?? null
+              : null;
+          const key = `${subtesId ?? 'umum'}:${it.questionId}`;
+          if (seen.has(key)) continue;
+          seen.add(key);
+          rows.push({
             examId,
             questionId: it.questionId,
             sortOrder: it.sortOrder,
             points: it.points,
-            subtesId:
-              it.subtesIdx !== null && it.subtesIdx !== undefined
-                ? subtesRows[it.subtesIdx]?.id ?? null
-                : null,
-          })),
-        });
+            subtesId,
+          });
+        }
+        await tx.examItem.createMany({ data: rows });
       }
       if (dto.maxScore !== undefined) {
         await tx.exam.update({ where: { id: examId }, data: { maxScore: dto.maxScore } });

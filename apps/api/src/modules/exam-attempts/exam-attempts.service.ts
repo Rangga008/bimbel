@@ -408,14 +408,15 @@ export class ExamAttemptsService {
       );
     }
 
-    // Validate question is part of exam
-    const item = await this.prisma.examItem.findUnique({
+    // Validate question is part of exam — soal boleh muncul di beberapa
+    // subtes (unik hanya per subtes), jadi pakai findFirst: jawaban tetap
+    // dikunci per questionId dan berlaku untuk semua kemunculannya.
+    const item = await this.prisma.examItem.findFirst({
       where: {
-        examId_questionId: {
-          examId: attempt.examId,
-          questionId,
-        },
+        examId: attempt.examId,
+        questionId,
       },
+      orderBy: { sortOrder: 'asc' },
     });
     if (!item) {
       throw new BadRequestException(
