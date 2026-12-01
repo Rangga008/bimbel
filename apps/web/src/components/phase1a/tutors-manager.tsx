@@ -9,6 +9,7 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { ImportDialog } from '@/components/shared/import-dialog';
+import { ListPager } from '@/components/shared/list-pager';
 import { UserAvatar } from '@/components/shared/user-avatar';
 import { ConfirmDialog } from '@/components/shared/confirm-dialog';
 import { Trash2 } from 'lucide-react';
@@ -64,6 +65,9 @@ export function TutorsManager({ canManage }: { canManage: boolean }) {
   const [deleteTarget, setDeleteTarget] = useState<TutorItem | null>(null);
   const [editForm, setEditForm] = useState<Record<string, string>>({});
   const [search, setSearch] = useState('');
+  const [page, setPage] = useState(0);
+  const [pageSize, setPageSize] = useState(10);
+  const [sort, setSort] = useState<'newest' | 'az' | 'za'>('newest');
   const debouncedSearch = useDebouncedValue(search);
   const th = 'px-3 py-2 text-left font-medium whitespace-nowrap';
   const td = 'px-3 py-2 align-top';
@@ -78,6 +82,14 @@ export function TutorsManager({ canManage }: { canManage: boolean }) {
     queryFn: () => apiFetch<SubjectOption[]>('/master/subjects'),
     staleTime: 5 * 60 * 1000,
   });
+  const tutors = tutorsQuery.data ?? [];
+  const sortedTutors = sort === 'newest' ? tutors : [...tutors].sort((a, b) => {
+    const cmp = a.user.name.localeCompare(b.user.name, 'id');
+    return sort === 'az' ? cmp : -cmp;
+  });
+  const pageCount = Math.max(1, Math.ceil(sortedTutors.length / pageSize));
+  const shownTutors = sortedTutors.slice(page * pageSize, (page + 1) * pageSize);
+
   const subjectOptions = (subjectsQ.data ?? []).map((s) => ({
     value: s.name,
     label: `${s.code} — ${s.name}`,
@@ -173,14 +185,32 @@ export function TutorsManager({ canManage }: { canManage: boolean }) {
         </Card>
       ) : null}
 
-      <div className="relative max-w-md">
+      <div className="flex flex-wrap items-center gap-2">
+        <div className="relative w-full max-w-md">
         <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" />
         <Input
           placeholder="Cari nama / email tutor..."
           value={search}
-          onChange={(e) => setSearch(e.target.value)}
+          onChange={(e) => {
+            setSearch(e.target.value);
+            setPage(0);
+          }}
           className="pl-9"
         />
+        </div>
+        <select
+          value={sort}
+          onChange={(e) => {
+            setSort(e.target.value as 'newest' | 'az' | 'za');
+            setPage(0);
+          }}
+          className="h-9 rounded-md border border-input bg-background px-2 text-sm"
+          title="Urutan data"
+        >
+          <option value="newest">Terbaru</option>
+          <option value="az">Nama A-Z</option>
+          <option value="za">Nama Z-A</option>
+        </select>
       </div>
 
       {tutorsQuery.isLoading ? <Skeleton className="h-20 w-full" /> : null}
@@ -205,7 +235,7 @@ export function TutorsManager({ canManage }: { canManage: boolean }) {
               </tr>
             </thead>
             <tbody>
-              {tutorsQuery.data?.map((tutor) => (
+              {shownTutors.map((tutor) => (
                 <tr key={tutor.id} className="border-b last:border-0">
                   <td className={td}>
                     <span className="flex items-center gap-2.5">
@@ -268,6 +298,20 @@ export function TutorsManager({ canManage }: { canManage: boolean }) {
               ))}
             </tbody>
           </table>
+      <ListPager
+        page={page}
+        pageCount={pageCount}
+        total={tutors.length}
+        shown={shownTutors.length}
+        onPageChange={setPage}
+        pageSize={pageSize}
+        onPageSizeChange={(sz) => {
+          setPageSize(sz);
+          setPage(0);
+        }}
+        pageSizeOptions={[5, 10, 20, 50, 100]}
+        className="mt-3"
+      />
         </div>
       ) : null}
       <Phase1aFormDialog

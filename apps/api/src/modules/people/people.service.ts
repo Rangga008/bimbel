@@ -109,7 +109,7 @@ export class PeopleService {
         },
       },
       orderBy: { createdAt: 'desc' },
-      take: 100,
+      take: 1000,
     });
   }
 

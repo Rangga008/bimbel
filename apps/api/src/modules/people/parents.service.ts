@@ -37,7 +37,7 @@ export class ParentsService {
       where,
       include: parentInclude,
       orderBy: { createdAt: 'desc' },
-      take: 100,
+      take: 1000,
     });
   }
 

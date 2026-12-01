@@ -19,6 +19,7 @@ import {
 	DialogTitle,
 } from "@/components/ui/dialog";
 import { EmptyState } from "@/components/shared/empty-state";
+import { ListPager } from "@/components/shared/list-pager";
 import { ComboboxField } from "@/components/shared/combobox-field";
 import { CurrencyInput } from "@/components/shared/currency-input";
 import { EnrollmentStatusTabs } from "./status-tabs";
@@ -166,6 +167,9 @@ export function FinanceEnrollments() {
 	const programOptions = [
 		...new Map(allItems.map((e) => [e.program.id, e.program.name])).entries(),
 	];
+	const [page, setPage] = useState(0);
+	const [pageSize, setPageSize] = useState(10);
+	const [sort, setSort] = useState<"newest" | "az" | "za">("newest");
 	const q = search.trim().toLowerCase();
 	const items = allItems
 		.filter((e) => (status === "" ? true : e.status === status))
@@ -177,6 +181,13 @@ export function FinanceEnrollments() {
 						.filter(Boolean)
 						.some((v) => String(v).toLowerCase().includes(q)),
 		);
+	const sortedItems = sort === "newest" ? items : [...items].sort((a, b) => {
+		const cmp = a.childName.localeCompare(b.childName, "id");
+		return sort === "az" ? cmp : -cmp;
+	});
+	const pageCount = Math.max(1, Math.ceil(sortedItems.length / pageSize));
+	const safePage = Math.min(page, pageCount - 1);
+	const shownItems = sortedItems.slice(safePage * pageSize, (safePage + 1) * pageSize);
 	const th = "px-3 py-2 text-left font-medium whitespace-nowrap";
 	const td = "px-3 py-2 align-top";
 
@@ -192,7 +203,10 @@ export function FinanceEnrollments() {
 				options={STATUS_FILTERS}
 				value={status}
 				countOf={countOf}
-				onChange={setStatus}
+				onChange={(v) => {
+					setStatus(v);
+					setPage(0);
+				}}
 			/>
 
 			{/* Filter pencarian + program — difilter lokal dari daftar lengkap. */}
@@ -201,8 +215,24 @@ export function FinanceEnrollments() {
 					className="h-9 w-full sm:w-64"
 					placeholder="Cari nama anak / ortu / kelompok / invoice..."
 					value={search}
-					onChange={(e) => setSearch(e.target.value)}
+					onChange={(e) => {
+						setSearch(e.target.value);
+						setPage(0);
+					}}
 				/>
+				<select
+					value={sort}
+					onChange={(e) => {
+						setSort(e.target.value as "newest" | "az" | "za");
+						setPage(0);
+					}}
+					className="h-9 rounded-md border border-input bg-background px-2 text-sm"
+					title="Urutan data"
+				>
+					<option value="newest">Terbaru</option>
+					<option value="az">Nama A-Z</option>
+					<option value="za">Nama Z-A</option>
+				</select>
 				<div className="w-full sm:w-56">
 					<ComboboxField
 						id="enr-program-filter"
@@ -253,7 +283,7 @@ export function FinanceEnrollments() {
 							</tr>
 						</thead>
 						<tbody>
-							{items.map((e) => {
+							{shownItems.map((e) => {
 								const meta = ENROLLMENT_STATUS_META[e.status];
 								const invoiceList = e.invoices?.length ? e.invoices : e.invoice ? [e.invoice] : [];
 								const totalPaid = invoiceList.reduce((s, i) => s + Number(i.amountPaid), 0);
@@ -329,6 +359,20 @@ export function FinanceEnrollments() {
 							})}
 						</tbody>
 					</table>
+			<ListPager
+				page={safePage}
+				pageCount={pageCount}
+				total={sortedItems.length}
+				shown={shownItems.length}
+				onPageChange={setPage}
+				pageSize={pageSize}
+				onPageSizeChange={(sz) => {
+					setPageSize(sz);
+					setPage(0);
+				}}
+				pageSizeOptions={[5, 10, 20, 50, 100]}
+				className="mt-3"
+			/>
 				</div>
 			) : null}
 

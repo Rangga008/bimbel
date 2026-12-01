@@ -777,6 +777,7 @@ export class AnalyticsService {
         items: {
           orderBy: { sortOrder: 'asc' },
           include: {
+            subtes: { select: { id: true, name: true, sortOrder: true } },
             question: {
               include: {
                 options: { orderBy: { sortOrder: 'asc' } },
@@ -836,6 +837,27 @@ export class AnalyticsService {
    * jika tidak → bab/kategori soal, jika tidak ada → satu kolom "Total".
    */
   private recapColumns(exam: Awaited<ReturnType<typeof this.loadExamRecapBase>>['exam'], catName: Map<string, string>) {
+    // Ujian multi-subtes (TO ala UTBK): kolom per SUBTES — bukan per mapel.
+    // Dua subtes boleh berbagi mapel yang sama (mis. "Uji Coba" & "TKA"
+    // sama-sama Matematika) dan tetap tampil sebagai kolom terpisah.
+    if (exam.items.some((it) => it.subtesId)) {
+      const subtesMap = new Map<string, { name: string; sortOrder: number }>();
+      for (const item of exam.items) {
+        if (item.subtes) subtesMap.set(item.subtes.id, item.subtes);
+      }
+      const ordered = [...subtesMap.entries()].sort(
+        (a, b) => a[1].sortOrder - b[1].sortOrder,
+      );
+      const columns = ordered.map(([key, st]) => ({ key, label: st.name }));
+      if (exam.items.some((it) => !it.subtesId)) {
+        columns.push({ key: 'UMUM', label: 'Umum' });
+      }
+      return {
+        kind: 'subtes' as const,
+        columns,
+        keyOf: (item: (typeof exam.items)[number]) => item.subtesId ?? 'UMUM',
+      };
+    }
     const subjects = new Map<string, string>();
     for (const item of exam.items) {
       const s = item.question.subject;

@@ -114,10 +114,16 @@ export function StudentsManager({ canManage, basePath }: { canManage: boolean; b
     staleTime: 60_000,
   });
 
-  const PAGE_SIZE = 12;
-  const [visible, setVisible] = useState(PAGE_SIZE);
+  const [page, setPage] = useState(0);
+  const [pageSize, setPageSize] = useState(10);
+  const [sort, setSort] = useState<'newest' | 'az' | 'za'>('newest');
   const students = studentsQuery.data ?? [];
-  const shownStudents = students.slice(0, visible);
+  const sortedStudents = sort === 'newest' ? students : [...students].sort((a, b) => {
+    const cmp = a.user.name.localeCompare(b.user.name, 'id');
+    return sort === 'az' ? cmp : -cmp;
+  });
+  const pageCount = Math.max(1, Math.ceil(sortedStudents.length / pageSize));
+  const shownStudents = sortedStudents.slice(page * pageSize, (page + 1) * pageSize);
 
   const parentsQuery = useQuery({
     queryKey: ['parents'],
@@ -237,16 +243,29 @@ export function StudentsManager({ canManage, basePath }: { canManage: boolean; b
             value={search}
             onChange={(e) => {
               setSearch(e.target.value);
-              setVisible(PAGE_SIZE);
+              setPage(0);
             }}
             className="pl-9"
           />
         </div>
         <select
+          value={sort}
+          onChange={(e) => {
+            setSort(e.target.value as 'newest' | 'az' | 'za');
+            setPage(0);
+          }}
+          className="h-9 rounded-md border border-input bg-background px-2 text-sm"
+          title="Urutan data"
+        >
+          <option value="newest">Terbaru</option>
+          <option value="az">Nama A-Z</option>
+          <option value="za">Nama Z-A</option>
+        </select>
+        <select
           value={levelFilter}
           onChange={(e) => {
             setLevelFilter(e.target.value);
-            setVisible(PAGE_SIZE);
+            setPage(0);
           }}
           className="h-9 rounded-md border border-input bg-background px-2 text-sm"
         >
@@ -263,7 +282,7 @@ export function StudentsManager({ canManage, basePath }: { canManage: boolean; b
           value={groupFilter}
           onChange={(e) => {
             setGroupFilter(e.target.value);
-            setVisible(PAGE_SIZE);
+            setPage(0);
           }}
           className="h-9 rounded-md border border-input bg-background px-2 text-sm"
         >
@@ -280,7 +299,7 @@ export function StudentsManager({ canManage, basePath }: { canManage: boolean; b
           value={packageFilter}
           onChange={(e) => {
             setPackageFilter(e.target.value);
-            setVisible(PAGE_SIZE);
+            setPage(0);
           }}
           className="h-9 rounded-md border border-input bg-background px-2 text-sm"
         >
@@ -301,7 +320,7 @@ export function StudentsManager({ canManage, basePath }: { canManage: boolean; b
               setLevelFilter('');
               setGroupFilter('');
               setPackageFilter('');
-              setVisible(PAGE_SIZE);
+              setPage(0);
             }}
             className="text-xs text-muted-foreground underline underline-offset-2 hover:text-foreground"
           >
@@ -423,12 +442,17 @@ export function StudentsManager({ canManage, basePath }: { canManage: boolean; b
       ) : null}
 
       <ListPager
-        mode="loadMore"
-        page={0}
-        pageCount={Math.ceil(students.length / PAGE_SIZE)}
+        page={page}
+        pageCount={pageCount}
         total={students.length}
         shown={shownStudents.length}
-        onPageChange={(p) => setVisible((p + 1) * PAGE_SIZE)}
+        onPageChange={setPage}
+        pageSize={pageSize}
+        onPageSizeChange={(sz) => {
+          setPageSize(sz);
+          setPage(0);
+        }}
+        pageSizeOptions={[5, 10, 20, 50, 100]}
       />
 
       <Phase1aFormDialog

@@ -63,10 +63,16 @@ export function ParentsManager({ canManage, basePath }: { canManage: boolean; ba
       ),
   });
 
-  const PAGE_SIZE = 12;
-  const [visible, setVisible] = useState(PAGE_SIZE);
+  const [page, setPage] = useState(0);
+  const [pageSize, setPageSize] = useState(10);
+  const [sort, setSort] = useState<'newest' | 'az' | 'za'>('newest');
   const parents = parentsQuery.data ?? [];
-  const shownParents = parents.slice(0, visible);
+  const sortedParents = sort === 'newest' ? parents : [...parents].sort((a, b) => {
+    const cmp = a.user.name.localeCompare(b.user.name, 'id');
+    return sort === 'az' ? cmp : -cmp;
+  });
+  const pageCount = Math.max(1, Math.ceil(sortedParents.length / pageSize));
+  const shownParents = sortedParents.slice(page * pageSize, (page + 1) * pageSize);
 
   const studentsQuery = useQuery({
     queryKey: ['students'],
@@ -155,17 +161,32 @@ export function ParentsManager({ canManage, basePath }: { canManage: boolean; ba
         </Card>
       ) : null}
 
-      <div className="relative max-w-md">
+      <div className="flex flex-wrap items-center gap-2">
+        <div className="relative w-full max-w-md">
         <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" />
         <Input
           placeholder="Cari nama / email / no HP orang tua..."
           value={search}
           onChange={(e) => {
             setSearch(e.target.value);
-            setVisible(PAGE_SIZE);
+            setPage(0);
           }}
           className="pl-9"
         />
+        </div>
+        <select
+          value={sort}
+          onChange={(e) => {
+            setSort(e.target.value as 'newest' | 'az' | 'za');
+            setPage(0);
+          }}
+          className="h-9 rounded-md border border-input bg-background px-2 text-sm"
+          title="Urutan data"
+        >
+          <option value="newest">Terbaru</option>
+          <option value="az">Nama A-Z</option>
+          <option value="za">Nama Z-A</option>
+        </select>
       </div>
 
       {parentsQuery.isLoading ? <SkeletonCards /> : null}
@@ -219,12 +240,17 @@ export function ParentsManager({ canManage, basePath }: { canManage: boolean; ba
       ) : null}
 
       <ListPager
-        mode="loadMore"
-        page={0}
-        pageCount={Math.ceil(parents.length / PAGE_SIZE)}
+        page={page}
+        pageCount={pageCount}
         total={parents.length}
         shown={shownParents.length}
-        onPageChange={(p) => setVisible((p + 1) * PAGE_SIZE)}
+        onPageChange={setPage}
+        pageSize={pageSize}
+        onPageSizeChange={(sz) => {
+          setPageSize(sz);
+          setPage(0);
+        }}
+        pageSizeOptions={[5, 10, 20, 50, 100]}
       />
 
       <Phase1aFormDialog
