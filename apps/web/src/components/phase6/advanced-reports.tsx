@@ -11,6 +11,7 @@ import { apiFetch, apiFetchBlob } from "@/lib/api-client";
 import { toast } from "sonner";
 import { FileDown } from "lucide-react";
 import { ConfirmDialog } from "@/components/shared/confirm-dialog";
+import { ExportPreviewDialog } from "@/components/shared/export-preview-dialog";
 import { Phase1aSelectField } from "@/components/phase1a/phase1a-form-dialog";
 import { useAuthStore } from "@/stores/auth-store";
 import { LearningReportPage } from "@/components/shared/learning-report-page";
@@ -333,6 +334,7 @@ export function AdvancedReportsManager() {
 		});
 	};
 	const [snapshotTitle, setSnapshotTitle] = useState("");
+	const [pendingExport, setPendingExport] = useState<"xlsx" | "csv" | null>(null);
 	const [snapshotToDelete, setSnapshotToDelete] =
 		useState<ReportSnapshotItem | null>(null);
 	const [viewSnapshot, setViewSnapshot] = useState<ReportSnapshotDetail | null>(
@@ -725,7 +727,7 @@ export function AdvancedReportsManager() {
 								variant="outline"
 								className="gap-1.5"
 								disabled={!docQ.data || docQ.isLoading}
-								onClick={() => exportReport("xlsx")}
+								onClick={() => setPendingExport("xlsx")}
 							>
 								<FileDown className="size-3.5" />
 								Excel
@@ -745,7 +747,7 @@ export function AdvancedReportsManager() {
 								variant="ghost"
 								className="gap-1.5"
 								disabled={!docQ.data || docQ.isLoading}
-								onClick={() => exportReport("csv")}
+								onClick={() => setPendingExport("csv")}
 							>
 								CSV
 							</Button>
@@ -753,6 +755,27 @@ export function AdvancedReportsManager() {
 					</div>
 				</CardContent>
 			</Card>
+
+			<ExportPreviewDialog
+				open={pendingExport !== null}
+				onOpenChange={(o) => {
+					if (!o) setPendingExport(null);
+				}}
+				title={docQ.data?.title ?? "Laporan"}
+				fileLabel={`${docQ.data?.fileBase ?? "laporan"}.${pendingExport ?? "xlsx"}`}
+				headers={docQ.data?.headers}
+				rows={docQ.data?.rows}
+				sections={docQ.data?.sections?.map((sec) => ({
+					title: sec.title,
+					headers: sec.headers,
+					rows: sec.rows,
+				}))}
+				onConfirm={() => {
+					const ext = pendingExport;
+					setPendingExport(null);
+					if (ext) exportReport(ext);
+				}}
+			/>
 
 			{docQ.isLoading ? <Skeleton className="h-40 w-full" /> : null}
 			{docQ.isError ? (

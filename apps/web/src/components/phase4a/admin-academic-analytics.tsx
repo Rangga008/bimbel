@@ -21,6 +21,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { EmptyState } from "@/components/shared/empty-state";
+import { ExportPreviewDialog } from "@/components/shared/export-preview-dialog";
 import {
 	accuracyVariant,
 	AnswerRecapTable,
@@ -121,6 +122,7 @@ function examSummary(exam: ExamAnalytics) {
 }
 
 export function AdminAcademicAnalytics() {
+  const [previewRecap, setPreviewRecap] = useState(false);
   const [selectedExamId, setSelectedExamId] = useState<string | null>(null);
   const [programId, setProgramId] = useState("");
   const [levelId, setLevelId] = useState("");
@@ -313,7 +315,9 @@ export function AdminAcademicAnalytics() {
                 variant="outline"
                 size="sm"
                 onClick={() =>
-                  downloadBlob(
+                  activeTab === 'score' && scoreQ.data
+                    ? setPreviewRecap(true)
+                    : downloadBlob(
                     activeTab === 'analysis'
                       ? `/analytics/exam/${selectedExam.examId}/analysis.xlsx`
                       : `/analytics/exam/${selectedExam.examId}/${activeTab === 'score' ? 'score' : 'answer'}-recap.xlsx${recapGroupId ? `?groupId=${recapGroupId}` : ''}`,
@@ -336,6 +340,38 @@ export function AdminAcademicAnalytics() {
               </Button>
             </div>
           </div>
+
+          {selectedExam ? (
+          <ExportPreviewDialog
+            open={previewRecap}
+            onOpenChange={setPreviewRecap}
+            title={`Rekap Nilai — ${selectedExam.examTitle}`}
+            fileLabel={`rekap-nilai-${selectedExam.examTitle}.xlsx`}
+            headers={[
+              'Nama',
+              'Sekolah',
+              'Kelompok',
+              ...(scoreQ.data?.columns ?? []).map((c) => c.label),
+              'Total',
+              '%',
+            ]}
+            rows={(scoreQ.data?.rows ?? []).map((r) => [
+              r.name,
+              r.school || '—',
+              r.groups.join(', ') || '—',
+              ...r.cells.map((c) => `${c.score}/${c.maxScore}`),
+              `${r.totalScore}/${r.maxScore}`,
+              `${r.percentage}%`,
+            ])}
+            onConfirm={() => {
+              setPreviewRecap(false);
+              downloadBlob(
+                `/analytics/exam/${selectedExam.examId}/score-recap.xlsx${recapGroupId ? `?groupId=${recapGroupId}` : ''}`,
+                `rekap-nilai-${selectedExam.examTitle}.xlsx`,
+              );
+            }}
+          />
+          ) : null}
 
           {activeTab === 'score' ? (
             scoreQ.isLoading ? (
