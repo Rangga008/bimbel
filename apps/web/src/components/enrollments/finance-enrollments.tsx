@@ -170,6 +170,8 @@ export function FinanceEnrollments() {
 	const [page, setPage] = useState(0);
 	const [pageSize, setPageSize] = useState(10);
 	const [sort, setSort] = useState<"newest" | "az" | "za">("newest");
+	const [dateFrom, setDateFrom] = useState("");
+	const [dateTo, setDateTo] = useState("");
 	const q = search.trim().toLowerCase();
 	const items = allItems
 		.filter((e) => (status === "" ? true : e.status === status))
@@ -181,7 +183,21 @@ export function FinanceEnrollments() {
 						.filter(Boolean)
 						.some((v) => String(v).toLowerCase().includes(q)),
 		);
-	const sortedItems = sort === "newest" ? items : [...items].sort((a, b) => {
+	const itemsFilteredByDate = items.filter((e) => {
+		if (!dateFrom && !dateTo) return true;
+		const d = new Date(e.createdAt);
+		const day = new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+		if (dateFrom) {
+			const [y, m, dd] = dateFrom.split("-").map(Number);
+			if (day < new Date(y, m - 1, dd).getTime()) return false;
+		}
+		if (dateTo) {
+			const [y, m, dd] = dateTo.split("-").map(Number);
+			if (day > new Date(y, m - 1, dd).getTime()) return false;
+		}
+		return true;
+	});
+	const sortedItems = sort === "newest" ? itemsFilteredByDate : [...itemsFilteredByDate].sort((a, b) => {
 		const cmp = a.childName.localeCompare(b.childName, "id");
 		return sort === "az" ? cmp : -cmp;
 	});
@@ -233,6 +249,29 @@ export function FinanceEnrollments() {
 					<option value="az">Nama A-Z</option>
 					<option value="za">Nama Z-A</option>
 				</select>
+				<div className="flex items-center gap-1 text-xs text-muted-foreground">
+					<Input
+						type="date"
+						className="h-9 w-36"
+						value={dateFrom}
+						onChange={(e) => {
+							setDateFrom(e.target.value);
+							setPage(0);
+						}}
+						title="Dari tanggal daftar"
+					/>
+					<span>—</span>
+					<Input
+						type="date"
+						className="h-9 w-36"
+						value={dateTo}
+						onChange={(e) => {
+							setDateTo(e.target.value);
+							setPage(0);
+						}}
+						title="Sampai tanggal daftar"
+					/>
+				</div>
 				<div className="w-full sm:w-56">
 					<ComboboxField
 						id="enr-program-filter"
@@ -242,8 +281,8 @@ export function FinanceEnrollments() {
 						placeholder="Semua program"
 					/>
 				</div>
-				{(search || programId) ? (
-					<Button variant="ghost" size="sm" onClick={() => { setSearch(""); setProgramId(""); }}>
+				{(search || programId || dateFrom || dateTo) ? (
+					<Button variant="ghost" size="sm" onClick={() => { setSearch(""); setProgramId(""); setDateFrom(""); setDateTo(""); }}>
 						Reset filter
 					</Button>
 				) : null}
@@ -270,6 +309,7 @@ export function FinanceEnrollments() {
 			) : null}
 
 			{items.length > 0 ? (
+				<>
 				<div className="overflow-x-auto rounded-md border">
 					<table className="w-full min-w-[720px] text-sm">
 						<thead>
@@ -359,6 +399,7 @@ export function FinanceEnrollments() {
 							})}
 						</tbody>
 					</table>
+				</div>
 			<ListPager
 				page={safePage}
 				pageCount={pageCount}
@@ -373,7 +414,7 @@ export function FinanceEnrollments() {
 				pageSizeOptions={[5, 10, 20, 50, 100]}
 				className="mt-3"
 			/>
-				</div>
+			</>
 			) : null}
 
 			<Dialog open={reviewTarget !== null} onOpenChange={(o) => { if (!o) setReviewTarget(null); }}>

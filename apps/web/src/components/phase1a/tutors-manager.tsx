@@ -298,6 +298,8 @@ export function TutorsManager({ canManage }: { canManage: boolean }) {
               ))}
             </tbody>
           </table>
+        </div>
+      ) : null}
       <ListPager
         page={page}
         pageCount={pageCount}
@@ -312,8 +314,6 @@ export function TutorsManager({ canManage }: { canManage: boolean }) {
         pageSizeOptions={[5, 10, 20, 50, 100]}
         className="mt-3"
       />
-        </div>
-      ) : null}
       <Phase1aFormDialog
         open={createOpen}
         onOpenChange={setCreateOpen}
