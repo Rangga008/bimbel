@@ -12,6 +12,7 @@ import { EmptyState } from '@/components/shared/empty-state';
 import { ComboboxField } from '@/components/shared/combobox-field';
 import { score100 } from '@/lib/score';
 import { apiFetch } from '@/lib/api-client';
+import { ExportPreviewDialog } from '@/components/shared/export-preview-dialog';
 import { cn } from '@/lib/utils';
 import type { GroupListItem } from '@/lib/phase1b-types';
 
@@ -65,10 +66,24 @@ const LEVEL_LABEL: Record<TopicItem['weaknessLevel'], string> = {
  * Analisis performa siswa per kelompok — tutor memilih kelompok yang dia ampu,
  * lalu melihat rata-rata nilai & topik lemah tiap siswa.
  */
+/** CSV delimiter titik-koma + BOM — sesuai Excel locale Indonesia. */
+function downloadXls(fileName: string, headers: string[], rows: string[][]) {
+  const esc = (v: string) => v.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  const html = `<html xmlns:x="urn:schemas-microsoft-com:office:excel"><head><meta charset="utf-8"/></head><body><table border="1"><thead><tr>${headers.map((h) => `<th style="font-weight:bold;background:#e2e8f0">${esc(h)}</th>`).join('')}</tr></thead><tbody>${rows.map((r) => `<tr>${r.map((c) => `<td>${esc(c)}</td>`).join('')}</tr>`).join('')}</tbody></table></body></html>`;
+  const blob = new Blob([html], { type: 'application/vnd.ms-excel' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = fileName;
+  a.click();
+  URL.revokeObjectURL(url);
+}
+
 export function TutorAnalytics() {
   const [groupId, setGroupId] = useState('');
   const [openStudent, setOpenStudent] = useState<string | null>(null);
   const [view, setView] = useState<'students' | 'exams'>('students');
+  const [previewExport, setPreviewExport] = useState<'students' | 'exams' | null>(null);
 
   const groupsQ = useQuery({
     queryKey: ['groups', 'tutor-analytics'],
@@ -109,6 +124,55 @@ export function TutorAnalytics() {
 
   return (
     <div className="flex flex-col gap-5">
+      {(() => {
+        const groupName = (groupsQ.data ?? []).find((g) => g.id === groupId)?.name ?? 'kelompok';
+        const isStudents = previewExport === 'students';
+        const headers = isStudents
+          ? ['Nama Siswa', 'Jml Ujian', 'Rata-rata %', 'Ujian Terbaik', 'Nilai Terbaik %', 'Topik Lemah']
+          : ['Judul Ujian', 'Tanggal Terakhir', 'Jml Pengerjaan', 'Rata-rata %'];
+        const rows: string[][] = isStudents
+          ? perfs.map((p2) => {
+              const weak = p2.topicAnalysis
+                .filter((t) => t.weaknessLevel === 'WEAK')
+                .sort((a, b) => a.accuracy - b.accuracy)
+                .slice(0, 3)
+                .map((t) => `${t.topicName} ${t.accuracy}%`)
+                .join(', ');
+              return [
+                p2.studentName,
+                String(p2.overallStats.totalExams),
+                `${p2.overallStats.avgPercentage}%`,
+                p2.overallStats.bestExam?.examTitle ?? '—',
+                p2.overallStats.bestExam ? `${p2.overallStats.bestExam.percentage}%` : '—',
+                weak || '—',
+              ];
+            })
+          : examList.map((e) => {
+              const scores: number[] = [];
+              for (const p2 of perfs) {
+                const h = p2.examHistory.find((x) => x.examId === e.id);
+                if (h) scores.push(h.percentage);
+              }
+              const avg = scores.length ? Math.round((scores.reduce((a, b) => a + b, 0) / scores.length) * 10) / 10 : 0;
+              return [e.title, fmtDate(e.latestDate), String(e.takers), `${avg}%`];
+            });
+        const fileBase = `analisis-${isStudents ? 'siswa' : 'ujian'}-${groupName}`.replace(/[^\w\s-]/g, '').replace(/\s+/g, '-');
+        return (
+          <ExportPreviewDialog
+            open={previewExport !== null}
+            onOpenChange={(o) => { if (!o) setPreviewExport(null); }}
+            title={`Analisis ${isStudents ? 'per Siswa' : 'per Ujian'} — ${groupName}`}
+            fileLabel={`${fileBase}.xls`}
+            headers={headers}
+            rows={rows}
+            onConfirm={() => {
+              downloadXls(`${fileBase}.xls`, headers, rows);
+              setPreviewExport(null);
+            }}
+          />
+        );
+      })()}
+
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
           <h1 className="text-2xl font-semibold tracking-tight">Analisis Siswa</h1>
@@ -323,6 +387,13 @@ export function TutorAnalytics() {
                                     className={cn('size-4 transition-transform', open && 'rotate-180')}
                                   />
                                 </button>
+          <button
+            type="button"
+            onClick={() => setPreviewExport(view)}
+            className="ml-auto inline-flex items-center gap-1.5 rounded-lg border border-input bg-background px-3 py-1.5 text-sm font-medium hover:bg-muted"
+          >
+            Export Excel
+          </button>
                               </td>
                             </tr>
                             {open ? (
