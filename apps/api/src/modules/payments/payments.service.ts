@@ -167,7 +167,15 @@ export class PaymentsService implements OnModuleInit, OnModuleDestroy {
       where: { userId },
       include: { parentStudents: { select: { studentId: true } } },
     });
-    if (!parent) return [];
+    if (!parent) {
+      // Siswa yang membuka tagihannya sendiri (aplikasi mobile) — profil
+      // siswanya sendiri adalah satu-satunya studentId yang boleh diakses.
+      const self = await this.prisma.student.findUnique({
+        where: { userId },
+        select: { id: true },
+      });
+      return self ? [self.id] : [];
+    }
     // Pendaftaran atas nama ortu ini juga membuktikan kepemilikan anak —
     // jangan bergantung pada link saja (link bisa terhapus terpisah dari
     // enrollment, mis. unlink admin), supaya tagihannya tetap bisa dibayar.
