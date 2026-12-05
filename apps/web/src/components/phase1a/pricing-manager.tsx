@@ -33,6 +33,7 @@ interface PricingLevel {
 	sessionDurationMin: number | null;
 	registrationFee: string | number | null;
 	gradeLevel: { id: string; code: string; name: string } | null;
+	packages?: { id: string; name: string; price: string | number | null }[];
 }
 
 interface PricingProgram {
@@ -213,6 +214,27 @@ function LevelPricingForm({
 					</Badge>
 				) : null}
 			</div>
+			{(level.packages ?? []).some(
+				(p) =>
+					p.price != null &&
+					level.price != null &&
+					Number(p.price) !== Number(level.price),
+			) ? (
+				<div className="mb-2 rounded-md border border-amber-300 bg-amber-50 px-2 py-1.5 text-xs text-amber-800">
+					Harga paket berbeda dari harga jenjang:{" "}
+					{(level.packages ?? [])
+						.filter(
+							(p) =>
+								p.price != null &&
+								level.price != null &&
+								Number(p.price) !== Number(level.price),
+						)
+						.map((p) => `${p.name} (${rp(p.price)})`)
+						.join(", ")}
+					. Paket dengan harga sama akan ikut tersinkron saat harga jenjang
+					disimpan — paket yang memang produk terpisah biarkan berbeda.
+				</div>
+			) : null}
 			<div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
 				<div className="flex flex-col gap-1">
 					<Label className="text-xs">Harga dasar (Rp)</Label>

@@ -221,6 +221,23 @@ export class LevelsService {
     }
     // Prisma: menghapus nilai kolom JSON = Prisma.DbNull (bukan null biasa).
     if (data.sessionPrices === null) data.sessionPrices = Prisma.DbNull;
+    // Paket "cermin" — paket aktif yang harganya sama dengan harga jenjang
+    // SEBELUM perubahan — ikut disinkronkan ke harga baru. Tanpa ini harga
+    // paket membeku di nilai lama dan dialog pendaftaran menampilkan angka
+    // berbeda dari Harga Program. Paket dengan harga berbeda (produk terpisah
+    // yang memang disengaja) tidak disentuh.
+    if (data.price !== undefined && data.price !== null) {
+      const before = await this.prisma.level.findUnique({
+        where: { id },
+        select: { price: true },
+      });
+      if (before?.price != null) {
+        await this.prisma.package.updateMany({
+          where: { levelId: id, isActive: true, price: before.price },
+          data: { price: data.price as never },
+        });
+      }
+    }
     return this.prisma.level.update({
       where: { id },
       data: data as Prisma.LevelUpdateInput,
