@@ -23,6 +23,10 @@ RUN npm run build
 
 FROM node:22-alpine AS runtime
 WORKDIR /app
+RUN rm -rf /usr/local/lib/node_modules/npm \
+    /usr/local/bin/npm \
+    /usr/local/bin/npx \
+    /usr/local/bin/corepack
 ENV NODE_ENV=production
 # Next.js standalone server.js membaca process.env.HOSTNAME — tanpa ini ia
 # bisa bind ke localhost saja sehingga proxy luar (Railway/nginx) mendapat 502.
