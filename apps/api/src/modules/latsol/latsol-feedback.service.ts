@@ -62,7 +62,7 @@ export function revealQuestion(
     points: q.points,
     explanation: q.explanation,
     explanationImageUrl: q.explanationImageUrl,
-    answerKey: q.type === 'SHORT_ANSWER' ? q.answerKey : null,
+    answerKey: q.type === 'SHORT_ANSWER' || q.type === 'ESSAY' ? q.answerKey : null,
     correctOptionIds: q.options.filter((o) => o.isCorrect).map((o) => o.id),
     options: q.options.map((o) => ({
       id: o.id,
@@ -94,7 +94,7 @@ export function toFeedbackAnswer(a: Ans) {
       points: q.points,
       explanation: q.explanation,
       explanationImageUrl: q.explanationImageUrl,
-      answerKey: q.type === 'SHORT_ANSWER' ? q.answerKey : null,
+      answerKey: q.type === 'SHORT_ANSWER' || q.type === 'ESSAY' ? q.answerKey : null,
       correctOptionIds: q.options.filter((o) => o.isCorrect).map((o) => o.id),
       options: q.options.map((o) => ({
         id: o.id,

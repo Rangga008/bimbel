@@ -1,4 +1,5 @@
 import { QuestionType } from '@prisma/client';
+import { matchAnswerKey } from '../../common/answer-match';
 
 export type QOpt = { id: string; isCorrect: boolean };
 export type QGrade = {
@@ -8,10 +9,6 @@ export type QGrade = {
   answerKey: string | null;
   options: QOpt[];
 };
-
-function norm(s: string): string {
-  return s.trim().toLowerCase().replace(/\s+/g, ' ');
-}
 
 /** Penilaian server-side 1 soal latsol (dipakai save per-soal & submit paket). */
 export function gradeLatsolQuestion(
@@ -40,9 +37,11 @@ export function gradeLatsolQuestion(
     const score = total ? Math.round((maxScore * matched) / total) : 0;
     return { isCorrect: total > 0 && matched === total, score, maxScore };
   }
-  if (q.type === 'SHORT_ANSWER') {
+  if (q.type === 'SHORT_ANSWER' || q.type === 'ESSAY') {
+    // Tanpa kunci: isian singkat/essay menunggu penilaian manual (null).
+    // Dengan kunci: numerik setara / teks persis / typo kecil → otomatis benar.
     if (!q.answerKey) return { isCorrect: null, score: 0, maxScore };
-    const ok = norm(input.textAnswer ?? '') === norm(q.answerKey);
+    const ok = matchAnswerKey(input.textAnswer ?? '', q.answerKey);
     return { isCorrect: ok, score: ok ? maxScore : 0, maxScore };
   }
   return { isCorrect: null, score: 0, maxScore };

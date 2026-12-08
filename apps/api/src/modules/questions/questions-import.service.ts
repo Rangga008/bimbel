@@ -114,7 +114,9 @@ const DOCX_TEMPLATE_LINES = [
   '- Tipe: PG (pilihan ganda) | PGK (ganda kompleks) | BS (benar/salah) |',
   '  BSK (benar/salah kompleks — tabel pernyataan) | ISIAN | ESSAY.',
   '- Kunci: huruf opsi (mis. B), beberapa huruf untuk PGK (mis. A,C), Benar/Salah untuk BS,',
-  '  teks jawaban untuk ISIAN, dan dikosongkan untuk ESSAY.',
+  '  teks jawaban untuk ISIAN. Untuk ESSAY kunci OPSIONAL — terisi: jawaban siswa',
+  '  dinilai otomatis (angka cocok walau beda format: 2.172 = 2172; teks toleran typo',
+  '  kecil); dikosongkan: essay dinilai manual oleh tutor/admin.',
   '- Opsi hanya diisi untuk PG/PGK/BSK (maksimal E). Tipe lain boleh dikosongkan.',
   '- BSK = tabel benar/salah seperti di kertas ujian: tiap pernyataan di Opsi A..E,',
   '  kunci per-pernyataan dipisah koma — "Benar,Salah,Benar,Salah" atau singkat "B,S,B,S".',
@@ -181,7 +183,9 @@ function exampleRow(no: number, type: QuestionType): (string | number)[] {
     case 'SHORT_ANSWER':
       return [no, t, `Contoh soal isian no ${no}: Ibukota Indonesia adalah ...`, '', '', '', '', '', 'Jakarta', 1, 'MEDIUM', '', ''];
     default:
-      return [no, t, `Contoh soal essay no ${no}: Jelaskan proses fotosintesis!`, '', '', '', '', '', '', 3, 'HARD', 'Fotosintesis mengubah CO2 + air menjadi glukosa.', ''];
+      // Essay berkunci numerik — jawaban siswa otomatis benar bila setara
+      // (2172 / 2.172 / 2172,0). Kunci boleh dikosongkan → dinilai manual.
+      return [no, t, `Contoh soal essay no ${no}: Hitunglah 310 + 1.862 = ... (tulis jawaban akhirnya saja)`, '', '', '', '', '', '2172', 3, 'MEDIUM', '310 + 1.862 = 2.172.', ''];
   }
 }
 
@@ -1290,6 +1294,10 @@ export class QuestionsImportService {
       if (!row.kunci.trim())
         errors.push('Kunci jawaban isian singkat wajib diisi.');
       else dto.answerKey = row.kunci.trim();
+    } else if (type === 'ESSAY') {
+      // Kunci essay opsional — terisi = auto-grading (numerik persis/teks
+      // mirip), kosong = menunggu penilaian manual tutor.
+      if (row.kunci.trim()) dto.answerKey = row.kunci.trim();
     }
 
     if (row.points !== undefined) {

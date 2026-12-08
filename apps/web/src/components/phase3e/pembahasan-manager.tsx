@@ -113,8 +113,15 @@ function QuestionAnswerKey({ question }: { question: Question }) {
           </div>
         ) : question.type === 'SHORT_ANSWER' ? (
           <div className="p-2 bg-success-50 border border-success-300 rounded">{question.answerKey}</div>
+        ) : question.answerKey ? (
+          <div className="space-y-1">
+            <div className="p-2 bg-success-50 border border-success-300 rounded">{question.answerKey}</div>
+            <p className="text-xs text-muted-foreground">
+              Kunci essay — jawaban siswa yang cocok/cukup mirip dinilai benar otomatis; sisanya tetap bisa dikoreksi manual.
+            </p>
+          </div>
         ) : (
-          <p className="text-muted-foreground">Essay perlu dinilai manual</p>
+          <p className="text-muted-foreground">Essay tanpa kunci — dinilai manual</p>
         )}
       </div>
 

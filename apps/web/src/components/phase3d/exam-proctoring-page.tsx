@@ -731,6 +731,9 @@ function GradingDialog({
                 {it.question.answerKey ? (
                   <p className="text-xs text-muted-foreground">
                     Kunci: <span className="font-medium">{it.question.answerKey}</span>
+                    <span className="ml-1 rounded bg-blue-100 px-1 py-0.5 text-[10px] text-blue-800">
+                      dinilai otomatis — koreksi bila perlu
+                    </span>
                   </p>
                 ) : null}
                 <div className="flex items-center gap-2">

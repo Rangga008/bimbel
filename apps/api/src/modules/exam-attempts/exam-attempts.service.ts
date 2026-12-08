@@ -5,6 +5,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { PrismaService } from '../../common/prisma/prisma.service';
+import { matchAnswerKey } from '../../common/answer-match';
 import { ensureStudentProfile } from '../../common/utils/student-profile';
 import { AuditService } from '../../common/audit/audit.service';
 import { PhoneVerificationService } from '../../common/phone-verification/phone-verification.service';
@@ -780,7 +781,13 @@ export class ExamAttemptsService {
       if (!answer) continue;
 
       const question = item.question;
-      let isCorrect = false;
+      // Isian/essay TANPA kunci menunggu penilaian manual — isCorrect null
+      // (bukan false) supaya tidak terhitung "salah" di analisis sebelum
+      // tutor benar-benar menilainya.
+      const manualPending =
+        (question.type === 'ESSAY' || question.type === 'SHORT_ANSWER') &&
+        !question.answerKey;
+      let isCorrect: boolean | null = manualPending ? null : false;
       let questionScore = 0;
 
       // Auto-grade for choice questions — opsi jawaban selalu di-dedupe
@@ -817,17 +824,20 @@ export class ExamAttemptsService {
         ).length;
         questionScore = total ? Math.round((item.points * matched) / total) : 0;
         isCorrect = total > 0 && matched === total;
-      } else if (question.type === 'SHORT_ANSWER' && question.answerKey) {
-        // Case-insensitive match for short answer
-        if (
-          answer.textAnswer?.trim().toLowerCase() ===
-          question.answerKey.trim().toLowerCase()
-        ) {
+      } else if (
+        (question.type === 'SHORT_ANSWER' || question.type === 'ESSAY') &&
+        question.answerKey
+      ) {
+        // Isian singkat & essay berkunci: numerik setara / teks persis /
+        // typo kecil → otomatis benar. Essay tanpa kunci tetap menunggu
+        // penilaian manual tutor (score 0 sementara).
+        if (matchAnswerKey(answer.textAnswer ?? '', question.answerKey)) {
           isCorrect = true;
           questionScore = item.points;
         }
       }
-      // Essay questions cannot be auto-graded (score = 0, pending manual grading)
+      // Essay tanpa kunci jawaban tidak bisa auto-grade (score = 0,
+      // menunggu penilaian manual).
 
       updates.push({
         where: { id: answer.id },

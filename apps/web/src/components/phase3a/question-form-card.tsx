@@ -161,7 +161,7 @@ export function QuestionFormCard({
     TRUE_FALSE: 'Benar/Salah — 2 opsi otomatis, tandai mana yang benar.',
     TRUE_FALSE_COMPLEX: 'Benar/Salah kompleks — tiap opsi adalah pernyataan; tentukan Benar/Salah per pernyataan. Siswa menjawab B atau S per baris, dinilai per-pernyataan.',
     SHORT_ANSWER: 'Isian singkat — tanpa opsi; isi kunci jawaban untuk auto-grading.',
-    ESSAY: 'Esai/uraian — tanpa opsi, dinilai manual.',
+    ESSAY: 'Esai/uraian — tanpa opsi; isi kunci untuk auto-grading, kosong = dinilai manual.',
   };
 
   const setSingleCorrect = (idx: number) => {
@@ -469,15 +469,22 @@ export function QuestionFormCard({
           </div>
         )}
 
-        {draft.type === 'SHORT_ANSWER' && (
+        {(draft.type === 'SHORT_ANSWER' || draft.type === 'ESSAY') && (
           <div className="flex flex-col gap-1.5">
-            <Label>Kunci Jawaban Isian Singkat (opsional, untuk auto-grading)</Label>
+            <Label>
+              Kunci Jawaban (opsional — terisi = dinilai otomatis, kosong = dinilai manual tutor)
+            </Label>
             <input
               className="h-9 rounded-md border border-input bg-background px-3"
               value={draft.answerKey}
               onChange={(e) => onChange({ ...draft, answerKey: e.target.value })}
-              placeholder="Jawaban yang dianggap benar (cocok tanpa memperhatikan huruf besar/kecil)"
+              placeholder="Jawaban benar — angka cocok walau beda format (2.172 = 2172), teks toleran typo kecil"
             />
+            <p className="text-xs text-muted-foreground">
+              Jawaban siswa dinilai benar otomatis bila cocok dengan kunci: numerik
+              setara (2.172 = 2172 = 2172,0), teks persis tanpa memperhatikan
+              huruf besar/kecil, atau mirip dengan typo kecil.
+            </p>
           </div>
         )}
 
