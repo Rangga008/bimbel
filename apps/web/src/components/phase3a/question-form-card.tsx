@@ -7,6 +7,7 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
+import { RichTextInput } from '@/components/shared/rich-text-input';
 import { apiFetch } from '@/lib/api-client';
 import type { LevelItem, ProgramItem, SubjectItem } from '@/lib/phase3a-types';
 import { QUESTION_TYPES, DIFFICULTY_LEVELS } from '@/lib/phase3a-types';
@@ -291,13 +292,12 @@ export function QuestionFormCard({
         </div>
 
         <div className="flex flex-col gap-1.5">
-          <Label>Konten Soal * (mendukung KaTeX: $...$)</Label>
-          <Textarea
-            className="min-h-[100px]"
+          <Label>Konten Soal * (mendukung KaTeX: $...$ dan format tebal/miring/dsb.)</Label>
+          <RichTextInput
+            minHeight={100}
             value={draft.content}
-            onChange={(e) => onChange({ ...draft, content: e.target.value })}
+            onChange={(html) => onChange({ ...draft, content: html })}
             placeholder="Konten soal. Gunakan $...$ untuk rumus matematika."
-            required
           />
         </div>
 
@@ -354,10 +354,10 @@ export function QuestionFormCard({
               ))}
             </select>
           )}
-          <textarea
-            className="min-h-14 rounded-md border border-input bg-background px-3 py-2 text-sm"
+          <RichTextInput
+            minHeight={56}
             value={draft.stimulus}
-            onChange={(e) => onChange({ ...draft, stimulus: e.target.value })}
+            onChange={(html) => onChange({ ...draft, stimulus: html })}
             placeholder="Teks/wacana yang dipakai beberapa soal — ditulis sekali."
           />
           <p className="text-xs text-muted-foreground">
@@ -416,10 +416,10 @@ export function QuestionFormCard({
                   />
                 )}
                 <div className="flex flex-1 flex-col gap-1.5">
-                  <input
-                    className="h-9 rounded-md border border-input bg-background px-3"
+                  <RichTextInput
+                    multiline={false}
                     value={opt.content}
-                    onChange={(e) => updateOption(idx, 'content', e.target.value)}
+                    onChange={(html) => updateOption(idx, 'content', html)}
                     placeholder={isTFComplex ? `Pernyataan ${idx + 1}` : opt.imageUrl ? `Opsi ${idx + 1} (teks opsional jika ada gambar)` : `Opsi ${idx + 1}`}
                   />
                   {opt.imageUrl && (
@@ -490,10 +490,10 @@ export function QuestionFormCard({
 
         <div className="flex flex-col gap-1.5">
           <Label>Solusi / Pembahasan (opsional, mendukung KaTeX)</Label>
-          <Textarea
-            className="min-h-[80px]"
+          <RichTextInput
+            minHeight={80}
             value={draft.explanation}
-            onChange={(e) => onChange({ ...draft, explanation: e.target.value })}
+            onChange={(html) => onChange({ ...draft, explanation: html })}
             placeholder="Solusi/pembahasan soal — akan ditampilkan di Latsol (feedback instan) dan sesi Pembahasan ujian setelah hasil dirilis."
           />
         </div>

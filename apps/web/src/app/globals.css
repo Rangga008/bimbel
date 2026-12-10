@@ -220,3 +220,36 @@
     @apply font-sans;
   }
 }
+
+
+/* ---- TipTap rich editor (soal) ---- */
+.rich-editor-content {
+  min-height: inherit;
+}
+.rich-editor-content p {
+  margin: 0;
+}
+.rich-editor-content p + p {
+  margin-top: 0.375rem;
+}
+.rich-editor-content ul {
+  list-style: disc;
+  padding-left: 1.25rem;
+  margin: 0.25rem 0;
+}
+.rich-editor-content ol {
+  list-style: decimal;
+  padding-left: 1.25rem;
+  margin: 0.25rem 0;
+}
+.rich-editor-content:focus {
+  outline: none;
+}
+/* Placeholder khusus editor kosong — TipTap merender satu <p> kosong. */
+.rich-editor-content p.is-editor-empty:first-child::before {
+  content: attr(data-placeholder);
+  color: hsl(var(--muted-foreground));
+  float: left;
+  height: 0;
+  pointer-events: none;
+}

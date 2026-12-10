@@ -920,7 +920,7 @@ export function ExamTaker({ attemptId }: ExamTakerProps) {
             </div>
           )}
           {isInProgress && !hasSubtes && (
-            <Button size="sm" onClick={submitExam} disabled={timeLeft <= 0} className="shrink-0">
+            <Button size="sm" onClick={submitExam} className="shrink-0">
               Kumpulkan
             </Button>
           )}
@@ -941,7 +941,7 @@ export function ExamTaker({ attemptId }: ExamTakerProps) {
                 size="sm"
                 className="w-fit"
                 onClick={submitExam}
-                disabled={timeLeft <= 0 || subtesBusy}
+                disabled={subtesBusy}
               >
                 Kumpulkan Ujian
               </Button>

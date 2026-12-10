@@ -374,6 +374,19 @@ export class GroupsService {
         where: { id: dto.studentId, isExternal: true },
         data: { isExternal: false },
       });
+      // Masukkan juga ke roster semua sesi SCHEDULED mendatang milik kelompok —
+      // tanpa ini siswa yang bergabung setelah sesi digenerate tidak pernah
+      // muncul di daftar absen tutor.
+      const futureSessions = await tx.session.findMany({
+        where: { groupId, status: 'SCHEDULED', startsAt: { gte: new Date() } },
+        select: { id: true },
+      });
+      if (futureSessions.length) {
+        await tx.sessionStudent.createMany({
+          data: futureSessions.map((s) => ({ sessionId: s.id, studentId: dto.studentId })),
+          skipDuplicates: true,
+        });
+      }
       return member;
     });
   }

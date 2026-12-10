@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useRouter } from 'next/navigation';
+import { useRouter, useSearchParams } from 'next/navigation';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
@@ -75,6 +75,9 @@ function QuestionEditForm({
 }) {
   const qc = useQueryClient();
   const router = useRouter();
+  const searchParams = useSearchParams();
+  const returnTo = searchParams.get('returnTo');
+  const goBack = () => (returnTo ? router.push(returnTo) : router.back());
   const [draft, setDraft] = useState<QuestionDraft>(() => questionToDraft(initial));
   const [deleteOpen, setDeleteOpen] = useState(false);
 
@@ -110,15 +113,15 @@ function QuestionEditForm({
         },
       }),
     onSuccess: () => {
-      toast.success('Soal berhasil diperbarui.');
+      toast.success('Soal berhasil diperbarui — Anda tetap di halaman ini. Tombol Batal/kembali membawa ke halaman asal.');
       qc.invalidateQueries({ queryKey: ['questions'] });
       qc.invalidateQueries({ queryKey: ['questions-select'] });
       qc.invalidateQueries({ queryKey: ['questions-selected'] });
       qc.invalidateQueries({ queryKey: ['question', questionId] });
       qc.invalidateQueries({ queryKey: ['questions-summary'] });
-      // Kembali ke halaman asal (Kelola Soal / bank soal) — state tujuan
-      // dipertahankan cache router.
-      router.back();
+      // Sengaja TIDAK navigasi — editor sering perlu menyimpan lalu lanjut
+      // memeriksa/mengedit (mis. menyesuaikan pembahasan). Keluar lewat
+      // tombol Batal yang kembali ke halaman asal (returnTo bila ada).
     },
     onError: (e) => toast.error(err(e, 'Gagal memperbarui soal.')),
   });
@@ -159,7 +162,7 @@ function QuestionEditForm({
           <h1 className="text-2xl font-semibold tracking-tight">Edit Soal</h1>
           <p className="text-sm text-muted-foreground">Perbarui konten, opsi, atau solusi soal ini.</p>
         </div>
-        <Button variant="outline" onClick={() => router.back()}>
+        <Button variant="outline" onClick={goBack}>
           Batal
         </Button>
       </div>

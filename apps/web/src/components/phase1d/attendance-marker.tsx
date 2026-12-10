@@ -1,6 +1,7 @@
 "use client";
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useState } from 'react';
+import { Suspense, useEffect, useMemo, useState } from 'react';
+import { useSearchParams } from 'next/navigation';
 import { toast } from 'sonner';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -10,29 +11,124 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { apiFetch, ApiError } from '@/lib/api-client';
 import { UserAvatar } from '@/components/shared/user-avatar';
 import { useAuthStore } from '@/stores/auth-store';
-import { SessionCalendar } from '@/components/shared/session-calendar';
 import { fmtDateTime } from '@/lib/phase1c-types';
+import type { SessionItem } from '@/lib/phase1c-types';
+import { WeekStrip, dayKey } from '@/components/shared/week-strip';
 import { SessionRosterEditor } from '@/components/shared/session-roster-editor';
 import type { AttendanceRoster, AttendanceStatus } from '@/lib/phase1d-types';
 import { ATTENDANCE_LABELS, ATTENDANCE_STATUSES } from '@/lib/phase1d-types';
+import { cn } from '@/lib/utils';
+import { Check } from 'lucide-react';
 
 function errMsg(e: unknown, fallback: string) {
   return e instanceof ApiError ? e.message : fallback;
 }
 
-/** Form input absensi 1 sesi penuh (DoD 1d): pilih sesi -> isi semua siswa. */
-export function AttendanceMarker({ sessionsEndpoint }: { sessionsEndpoint: string }) {
+/** Urutan & gaya pill status — H hijau, T kuning, S oranye, I biru, A merah (model aplikasi). */
+const PILL_ORDER: AttendanceStatus[] = ['HADIR', 'TERLAMBAT', 'SAKIT', 'IZIN', 'ALFA'];
+const PILL_STYLE: Record<AttendanceStatus, { letter: string; active: string }> = {
+  HADIR: { letter: 'H', active: 'border-green-600 bg-green-600 text-white' },
+  TERLAMBAT: { letter: 'T', active: 'border-amber-500 bg-amber-500 text-white' },
+  SAKIT: { letter: 'S', active: 'border-orange-500 bg-orange-500 text-white' },
+  IZIN: { letter: 'I', active: 'border-sky-500 bg-sky-500 text-white' },
+  ALFA: { letter: 'A', active: 'border-red-600 bg-red-600 text-white' },
+};
+
+/** Toggle cepat H/T/S/I/A per baris — ketuk sekali langsung terpilih. */
+function StatusPills({
+  value,
+  onChange,
+  disabled,
+}: {
+  value: AttendanceStatus;
+  onChange: (s: AttendanceStatus) => void;
+  disabled?: boolean;
+}) {
+  return (
+    <div className="flex shrink-0 items-center gap-1.5">
+      {PILL_ORDER.map((s) => {
+        const cfg = PILL_STYLE[s];
+        const active = value === s;
+        return (
+          <button
+            key={s}
+            type="button"
+            title={ATTENDANCE_LABELS[s]}
+            aria-label={ATTENDANCE_LABELS[s]}
+            aria-pressed={active}
+            disabled={disabled}
+            onClick={() => onChange(s)}
+            className={cn(
+              'flex size-9 items-center justify-center rounded-full border text-sm font-semibold transition-colors',
+              active
+                ? cfg.active
+                : 'border-input bg-background text-muted-foreground hover:bg-muted',
+              disabled && 'cursor-not-allowed opacity-60',
+            )}
+          >
+            {cfg.letter}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+function AttendanceMarkerInner({ sessionsEndpoint }: { sessionsEndpoint: string }) {
   const qc = useQueryClient();
   const roles = useAuthStore((s) => s.user?.roles ?? []);
   const isAdmin = roles.includes('ADMIN_ACADEMIC') || roles.includes('OWNER');
   const isTutor = roles.includes('TUTOR');
-  const [sessionId, setSessionId] = useState('');
+  const searchParams = useSearchParams();
+  const paramSession = searchParams.get('session') ?? '';
+  const [sessionId, setSessionId] = useState(paramSession);
   const [draft, setDraft] = useState<Record<string, { status: AttendanceStatus; note: string }>>({});
+
+  // Picker ala aplikasi: strip minggu + chip sesi horizontal per hari.
+  const [selectedDay, setSelectedDay] = useState(() => new Date());
+  const pickerFrom = new Date(selectedDay.getFullYear(), selectedDay.getMonth() - 1, 1).toISOString();
+  const pickerTo = new Date(selectedDay.getFullYear(), selectedDay.getMonth() + 2, 0, 23, 59, 59).toISOString();
+  const pickerSep = sessionsEndpoint.includes('?') ? '&' : '?';
+  const sessionsQ = useQuery({
+    queryKey: ['attendance-picker', sessionsEndpoint, selectedDay.getFullYear(), selectedDay.getMonth()],
+    queryFn: () => apiFetch<SessionItem[]>(`${sessionsEndpoint}${pickerSep}from=${pickerFrom}&to=${pickerTo}&take=500`),
+  });
+  const byDay = useMemo(() => {
+    const map = new Map<string, SessionItem[]>();
+    for (const s of sessionsQ.data ?? []) {
+      const key = dayKey(new Date(s.startsAt));
+      const arr = map.get(key) ?? [];
+      arr.push(s);
+      map.set(key, arr);
+    }
+    for (const arr of map.values()) arr.sort((a, b) => a.startsAt.localeCompare(b.startsAt));
+    return map;
+  }, [sessionsQ.data]);
+  const daySessions = byDay.get(dayKey(selectedDay)) ?? [];
+
+  // Deep-link dari kartu jadwal (/tutor/absensi?session=...) — sinkron juga saat
+  // berpindah antar sesi tanpa unmount (next/link client-side navigation).
+  useEffect(() => {
+    if (paramSession) {
+      setSessionId(paramSession);
+      setDraft({});
+    }
+  }, [paramSession]);
+
   const rosterQ = useQuery({
     queryKey: ['attendance-roster', sessionId],
     queryFn: () => apiFetch<AttendanceRoster>(`/sessions/${sessionId}/attendance`),
     enabled: !!sessionId,
   });
+
+  // Strip mengikuti tanggal sesi yang sedang dimuat — datang dari deep-link
+  // jadwal bisa berada di minggu/bulan lain.
+  const sessionDateIso = rosterQ.data?.session.startsAt;
+  useEffect(() => {
+    if (!sessionDateIso) return;
+    const d = new Date(sessionDateIso);
+    setSelectedDay((cur) => (dayKey(cur) === dayKey(d) ? cur : new Date(d.getFullYear(), d.getMonth(), d.getDate())));
+  }, [sessionDateIso]);
 
   const saveM = useMutation({
     mutationFn: () =>
@@ -85,6 +181,7 @@ export function AttendanceMarker({ sessionsEndpoint }: { sessionsEndpoint: strin
       setAbsenceOpen(false);
       setAbsenceReason('');
       qc.invalidateQueries({ queryKey: ['session-calendar'] });
+      qc.invalidateQueries({ queryKey: ['session-day-board'] });
       qc.invalidateQueries({ queryKey: ['sessions'] });
       qc.invalidateQueries({ queryKey: ['attendance-roster', sessionId] });
     },
@@ -96,24 +193,50 @@ export function AttendanceMarker({ sessionsEndpoint }: { sessionsEndpoint: strin
   const alreadyMarked = (rosterQ.data?.members ?? []).some((m) => m.attendance);
   const locked = alreadyMarked && !isAdmin;
 
+  const groupName = rosterQ.data?.group.name ?? '';
+
   return (
     <div className="flex flex-col gap-4">
       <div>
         <h1 className="text-2xl font-semibold tracking-tight">Absensi</h1>
-        <p className="text-sm text-muted-foreground">Pilih tanggal di kalender, lalu pilih sesi — setelah itu isi kehadiran seluruh siswa kelompoknya.</p>
+        <p className="text-sm text-muted-foreground">Ketuk tanggal bertitik lalu ketuk chip sesinya — atau datang langsung dari tombol Absen di halaman Jadwal/Sesi.</p>
       </div>
       {locked ? (
         <Card><CardContent className="py-3 text-sm text-amber-700 dark:text-amber-400">
           Absensi sesi ini sudah dikumpulkan dan terkunci. Koreksi hanya bisa dilakukan oleh Admin Academic.
         </CardContent></Card>
       ) : null}
-      <SessionCalendar
-        endpoint={sessionsEndpoint}
-        onSessionClick={(id) => { setSessionId(id); setDraft({}); }}
-        selectedSessionId={sessionId}
-      />
+      <Card>
+        <CardContent className="p-3 sm:p-4">
+          <WeekStrip selected={selectedDay} onSelect={setSelectedDay} dotKeys={new Set(byDay.keys())} />
+        </CardContent>
+      </Card>
+      {sessionsQ.data && daySessions.length === 0 ? (
+        <p className="text-sm text-muted-foreground">Tidak ada sesi di tanggal ini — titik biru menandai hari yang punya sesi.</p>
+      ) : null}
+      {daySessions.length > 0 ? (
+        <div className="flex gap-2 overflow-x-auto pb-1">
+          {daySessions.map((s) => {
+            const active = s.id === sessionId;
+            return (
+              <button
+                key={s.id}
+                type="button"
+                onClick={() => { setSessionId(s.id); setDraft({}); }}
+                className={cn(
+                  'flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border px-3 py-1.5 text-xs font-medium transition-colors',
+                  active ? 'border-brand-blue-600 bg-brand-blue-600 text-white' : 'hover:bg-muted',
+                )}
+              >
+                {active ? <Check className="size-3.5" /> : null}
+                {s.group.name} · {new Date(s.startsAt).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })}
+              </button>
+            );
+          })}
+        </div>
+      ) : null}
       {!sessionId ? (
-        <Card><CardContent className="py-6 text-center text-sm text-muted-foreground">Belum ada sesi dipilih — klik tanggal yang ada sesinya, lalu pilih sesinya.</CardContent></Card>
+        <Card><CardContent className="py-6 text-center text-sm text-muted-foreground">Belum ada sesi dipilih — ketuk tanggal bertitik, lalu ketuk chip sesinya.</CardContent></Card>
       ) : null}
       {sessionId && rosterQ.isLoading ? <Skeleton className="h-24 w-full" /> : null}
       {rosterQ.data ? (
@@ -121,40 +244,40 @@ export function AttendanceMarker({ sessionsEndpoint }: { sessionsEndpoint: strin
           <CardHeader><CardTitle className="text-base">{rosterQ.data.group.name} — {fmtDateTime(rosterQ.data.session.startsAt)}</CardTitle></CardHeader>
           <CardContent className="flex flex-col gap-3">
             {rosterQ.data.tutor ? (
-              <div className="flex flex-col gap-1.5 rounded-md border border-brand-blue-200 bg-brand-blue-50/40 p-3 sm:flex-row sm:items-center sm:gap-3">
-                <div className="flex min-w-0 flex-1 items-center gap-2.5">
+              <div className="flex flex-col gap-2 rounded-md border border-brand-blue-200 bg-brand-blue-50/40 p-3">
+                <div className="flex min-w-0 items-center gap-2.5">
                   <UserAvatar name={rosterQ.data.tutor.name} avatarUrl={rosterQ.data.tutor.avatarUrl} className="size-9 shrink-0" />
-                  <div className="min-w-0">
-                  <p className="truncate font-medium">{rosterQ.data.tutor.name} <span className="text-xs font-normal text-muted-foreground">(kehadiran tutor — memengaruhi payroll)</span></p>
-                  {rosterQ.data.tutorAttendance ? (
-                    <p className="text-xs text-muted-foreground">Tersimpan: {ATTENDANCE_LABELS[rosterQ.data.tutorAttendance.status] ?? rosterQ.data.tutorAttendance.status}</p>
-                  ) : (
-                    <p className="text-xs text-muted-foreground">Belum diisi — otomatis HADIR saat absen siswa disimpan</p>
-                  )}
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate font-medium">{rosterQ.data.tutor.name} <span className="text-xs font-normal text-muted-foreground">(kehadiran tutor — memengaruhi payroll)</span></p>
+                    {rosterQ.data.tutorAttendance ? (
+                      <p className="text-xs text-muted-foreground">Tersimpan: {ATTENDANCE_LABELS[rosterQ.data.tutorAttendance.status] ?? rosterQ.data.tutorAttendance.status}</p>
+                    ) : (
+                      <p className="text-xs text-muted-foreground">Belum diisi — otomatis HADIR saat absen siswa disimpan</p>
+                    )}
                   </div>
                 </div>
-                <select
-                  className="h-10 rounded-md border px-3 text-sm"
-                  disabled={locked}
-                  value={tutorDraft?.status ?? rosterQ.data.tutorAttendance?.status ?? 'HADIR'}
-                  onChange={(e) => setTutorDraft({ status: e.target.value as AttendanceStatus, note: tutorDraft?.note ?? rosterQ.data.tutorAttendance?.note ?? '' })}
-                >
-                  {ATTENDANCE_STATUSES.map((s) => <option key={s} value={s}>{ATTENDANCE_LABELS[s]}</option>)}
-                </select>
-                <Input
-                  className="sm:max-w-48"
-                  placeholder="Catatan (opsional)"
-                  value={tutorDraft?.note ?? ''}
-                  onChange={(e) => setTutorDraft({ status: tutorDraft?.status ?? rosterQ.data.tutorAttendance?.status ?? 'HADIR', note: e.target.value })}
-                />
-                <Button
-                  variant="outline"
-                  size="sm"
-                  disabled={tutorPresenceM.isPending || !tutorDraft || locked}
-                  onClick={() => tutorPresenceM.mutate()}
-                >
-                  {tutorPresenceM.isPending ? 'Menyimpan...' : 'Simpan'}
-                </Button>
+                <div className="flex flex-wrap items-center gap-2">
+                  <StatusPills
+                    disabled={locked}
+                    value={tutorDraft?.status ?? rosterQ.data.tutorAttendance?.status ?? 'HADIR'}
+                    onChange={(s) => setTutorDraft({ status: s, note: tutorDraft?.note ?? rosterQ.data.tutorAttendance?.note ?? '' })}
+                  />
+                  <Input
+                    className="h-9 min-w-36 flex-1"
+                    placeholder="Catatan (opsional)"
+                    disabled={locked}
+                    value={tutorDraft?.note ?? ''}
+                    onChange={(e) => setTutorDraft({ status: tutorDraft?.status ?? rosterQ.data.tutorAttendance?.status ?? 'HADIR', note: e.target.value })}
+                  />
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    disabled={tutorPresenceM.isPending || !tutorDraft || locked}
+                    onClick={() => tutorPresenceM.mutate()}
+                  >
+                    {tutorPresenceM.isPending ? 'Menyimpan...' : 'Simpan'}
+                  </Button>
+                </div>
               </div>
             ) : null}
             {isTutor && rosterQ.data.tutor && rosterQ.data.session.status === 'SCHEDULED' ? (
@@ -208,6 +331,11 @@ export function AttendanceMarker({ sessionsEndpoint }: { sessionsEndpoint: strin
             {rosterQ.data.members.length === 0 ? (
               <p className="text-sm text-muted-foreground">Belum ada siswa yang dijadwalkan di sesi ini.</p>
             ) : null}
+            {rosterQ.data.members.length > 0 ? (
+              <p className="text-xs text-muted-foreground">
+                {PILL_ORDER.map((s) => `${PILL_STYLE[s].letter} ${ATTENDANCE_LABELS[s]}`).join(' · ')} — semua siswa bawaan Hadir, ketuk hanya yang berbeda.
+              </p>
+            ) : null}
             {rosterQ.data.members.length > 0 && !locked ? (
               <div className="flex flex-wrap items-center gap-2 rounded-md border bg-muted/30 px-3 py-2">
                 <span className="text-xs font-medium text-muted-foreground">Cepat:</span>
@@ -237,45 +365,65 @@ export function AttendanceMarker({ sessionsEndpoint }: { sessionsEndpoint: strin
             {rosterQ.data.members.map((m) => {
               const cur = draft[m.studentId]?.status ?? m.attendance?.status ?? 'HADIR';
               return (
-                <div key={m.studentId} className="flex flex-col gap-1.5 rounded-md border p-3 sm:flex-row sm:items-center sm:gap-3">
-                  <div className="flex min-w-0 flex-1 items-center gap-2.5">
-                    <UserAvatar name={m.name} avatarUrl={m.avatarUrl} className="size-9 shrink-0" />
-                    <div className="min-w-0">
-                      <p className="truncate font-medium">{m.name}</p>
-                      {m.attendance ? (
-                        <p className="text-xs text-muted-foreground">Tersimpan: {ATTENDANCE_LABELS[m.attendance.status as AttendanceStatus] ?? m.attendance.status}</p>
-                      ) : (
-                        <p className="text-xs text-muted-foreground">Belum diisi</p>
-                      )}
+                <div key={m.studentId} className="flex flex-col gap-2 rounded-md border p-3">
+                  <div className="flex flex-col gap-2 min-[420px]:flex-row min-[420px]:items-center">
+                    <div className="flex min-w-0 flex-1 items-center gap-2.5">
+                      <UserAvatar name={m.name} avatarUrl={m.avatarUrl} className="size-9 shrink-0" />
+                      <div className="min-w-0 flex-1">
+                        <p className="truncate font-medium">{m.name}</p>
+                        {m.attendance ? (
+                          <p className="text-xs text-muted-foreground">Tersimpan: {ATTENDANCE_LABELS[m.attendance.status as AttendanceStatus] ?? m.attendance.status}</p>
+                        ) : (
+                          <p className="text-xs text-muted-foreground">Belum diisi</p>
+                        )}
+                      </div>
                     </div>
+                    <StatusPills
+                      disabled={locked}
+                      value={cur}
+                      onChange={(s) => setDraft((d) => ({ ...d, [m.studentId]: { status: s, note: d[m.studentId]?.note ?? '' } }))}
+                    />
                   </div>
-                  <select
-                    className="h-10 rounded-md border px-3 text-sm"
-                    disabled={locked}
-                    value={cur}
-                    onChange={(e) => setDraft((d) => ({ ...d, [m.studentId]: { status: e.target.value as AttendanceStatus, note: d[m.studentId]?.note ?? '' } }))}
-                  >
-                    {ATTENDANCE_STATUSES.map((s) => <option key={s} value={s}>{ATTENDANCE_LABELS[s]}</option>)}
-                  </select>
-                  <Input
-                    className="sm:max-w-48"
-                    placeholder="Catatan (opsional)"
-                    disabled={locked}
-                    value={draft[m.studentId]?.note ?? ''}
-                    onChange={(e) => setDraft((d) => ({ ...d, [m.studentId]: { status: d[m.studentId]?.status ?? (m.attendance?.status as AttendanceStatus) ?? 'HADIR', note: e.target.value } }))}
-                  />
+                  {cur !== 'HADIR' ? (
+                    <Input
+                      className="h-9"
+                      placeholder="Catatan (opsional) — mis. izin urusan keluarga"
+                      disabled={locked}
+                      value={draft[m.studentId]?.note ?? m.attendance?.note ?? ''}
+                      onChange={(e) => setDraft((d) => ({ ...d, [m.studentId]: { status: d[m.studentId]?.status ?? (m.attendance?.status as AttendanceStatus) ?? 'HADIR', note: e.target.value } }))}
+                    />
+                  ) : null}
                 </div>
               );
             })}
-            <div className="flex items-center gap-2">
-              <Button disabled={saveM.isPending || rosterQ.data.members.length === 0 || locked} onClick={() => saveM.mutate()}>
-                {saveM.isPending ? 'Menyimpan...' : 'Simpan Absensi 1 Sesi'}
-              </Button>
-              {rosterQ.data.session.status === 'COMPLETED' ? <Badge variant="secondary">COMPLETED</Badge> : null}
-            </div>
+            {!locked && rosterQ.data.members.length > 0 ? (
+              <div className="sticky bottom-3 z-10 mt-1">
+                <Button
+                  className="h-12 w-full text-base shadow-lg"
+                  disabled={saveM.isPending}
+                  onClick={() => saveM.mutate()}
+                >
+                  {saveM.isPending ? 'Menyimpan...' : `Simpan Absen ${groupName}`}
+                </Button>
+              </div>
+            ) : (
+              <div className="flex items-center gap-2">
+                {rosterQ.data.session.status === 'COMPLETED' ? <Badge variant="secondary">COMPLETED</Badge> : null}
+              </div>
+            )}
           </CardContent>
         </Card>
       ) : null}
     </div>
+  );
+}
+
+/** Form input absensi 1 sesi penuh: pilih sesi -> isi semua siswa dengan toggle H/T/S/I/A.
+ *  Mendukung deep-link ?session=<id> dari kartu jadwal. */
+export function AttendanceMarker({ sessionsEndpoint }: { sessionsEndpoint: string }) {
+  return (
+    <Suspense fallback={<Skeleton className="h-40 w-full" />}>
+      <AttendanceMarkerInner sessionsEndpoint={sessionsEndpoint} />
+    </Suspense>
   );
 }

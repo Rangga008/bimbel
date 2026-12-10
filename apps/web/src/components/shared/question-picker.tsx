@@ -396,7 +396,7 @@ export function QuestionPicker({
               no={(pageSize > 0 ? page * pageSize : 0) + i + 1}
               q={q}
               cats={cats}
-              onEdit={() => router.push(`${editBase}/${q.id}/edit`)}
+              onEdit={() => router.push(`${editBase}/${q.id}/edit?returnTo=${encodeURIComponent((pathname ?? '') + (typeof window !== 'undefined' ? window.location.search : ''))}`)}
               onRemove={() => onToggle(q.id)}
             />
           ))}

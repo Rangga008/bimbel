@@ -539,7 +539,21 @@ export class UsersService {
     const clash = await tx.user.findUnique({
       where: { email: input.email },
     });
-    if (clash) throw new ConflictException('Email sudah dipakai akun lain.');
+    if (clash) {
+      if (!clash.isActive) {
+        // Liberasi "akun hantu": akun nonaktif tidak boleh menyandera email
+        // selamanya — tulis ulang emailnya ke placeholder unik supaya email
+        // asli bisa dipakai pendaftar baru. Histori akun lama tetap utuh.
+        await tx.user.update({
+          where: { id: clash.id },
+          data: { email: `nonaktif+${clash.id}@placeholder.bimbelgfs` },
+        });
+      } else {
+        throw new ConflictException(
+          'Email sudah dipakai akun aktif lain. Bila akun lama memang sudah tidak dipakai, nonaktifkan dulu di Manajemen Akun.',
+        );
+      }
+    }
     // No HP dipakai untuk login — tolak bila sudah dimiliki akun AKTIF
     // (akun nonaktif dengan nomor sama tetap boleh, login sudah disaring).
     if (input.phone) {

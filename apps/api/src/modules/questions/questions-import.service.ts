@@ -126,6 +126,9 @@ const DOCX_TEMPLATE_LINES = [
   '  (mis. B1) — jadi tiap soal MEMILIH bacaannya, tidak harus berurutan.',
   '  Kolom Bacaan juga bisa diisi teks langsung bila bacaan hanya dipakai 1 soal.',
   '- GAMBAR: tempel gambar langsung di sel Soal/Opsi/Pembahasan — otomatis terupload.',
+  '- FORMAT TEKS: tebal/miring/garis-bawah di dalam sel ikut terbawa — tulis',
+  '  bagian yang ditekankan dengan format Word seperti biasa (mis. istilah penting',
+  '  ditebalkan). Superscript/subscript otomatis jadi rumus seperti semula.',
   '- Format alternatif: satu tabel kecil per soal — kolom 1 label (No/Tipe/Soal/A/B/…/Kunci), kolom 2 isi.',
   '- Jenjang, mapel, dan kategori DIPILIH di halaman import — tidak perlu ditulis di file.',
 ];
@@ -569,10 +572,30 @@ export class QuestionsImportService {
           inMath = false;
         }
       };
+      // Stack tag format HTML yang sedang terbuka (urutan kanonik b,i,u) —
+      // run Word ber-format <w:b>/<w:i>/<w:u> dibawa jadi <b>/<i>/<u> supaya
+      // penekanan dari dokumen tidak hilang saat import.
+      const openTags: string[] = [];
+      const setFormat = (want: Set<string>) => {
+        const target = ['b', 'i', 'u'].filter((t) => want.has(t));
+        let common = 0;
+        while (
+          common < openTags.length &&
+          common < target.length &&
+          openTags[common] === target[common]
+        )
+          common++;
+        while (openTags.length > common) out += `</${openTags.pop()}>`;
+        for (let i = common; i < target.length; i++) {
+          out += `<${target[i]}>`;
+          openTags.push(target[i]);
+        }
+      };
       while ((m = re.exec(part.xml))) {
         const tok = m[0];
         if (tok.startsWith('<a:') || tok.startsWith('<v:')) {
           const relId = m[1] ?? m[2];
+          setFormat(new Set());
           closeMath();
           if (relId) {
             out += ` [IMG:${relId}] `;
@@ -587,6 +610,7 @@ export class QuestionsImportService {
         while ((tm = tRe.exec(tok))) text += unescapeXml(tm[1]);
         const imgM = tok.match(/r:(?:embed|link)="(rId\d+)"|r:id="(rId\d+)"/);
         if (imgM) {
+          setFormat(new Set());
           closeMath();
           const relId = imgM[1] ?? imgM[2];
           if (relId) {
@@ -597,6 +621,7 @@ export class QuestionsImportService {
         if (!text) continue;
         const va = tok.match(/<w:vertAlign[^>]*w:val="(superscript|subscript)"/);
         if (va) {
+          setFormat(new Set());
           if (!inMath) {
             out += '$';
             inMath = true;
@@ -604,9 +629,22 @@ export class QuestionsImportService {
           out += va[1] === 'superscript' ? `^{${text}}` : `_{${text}}`;
         } else {
           closeMath();
-          out += text;
+          // Deteksi format run — <w:b/> / <w:i/> / <w:u> di properties.
+          // Nilai w:val="false"/"0"/"none" berarti format dimatikan eksplisit.
+          const want = new Set<string>();
+          if (/<w:b\s*\/>|<w:b\s[^>]*w:val="(1|true|on)"/.test(tok)) want.add('b');
+          if (/<w:i\s*\/>|<w:i\s[^>]*w:val="(1|true|on)"/.test(tok)) want.add('i');
+          if (/<w:u\s+w:val="(?!none|0|false)[^"]+"/.test(tok) || /<w:u\s*\/>/.test(tok)) want.add('u');
+          setFormat(want);
+          // Teks lolos HTML-escape supaya '<'/'&' asli dokumen tidak
+          // disalahartikan markup saat dirender sebagai HTML subset.
+          out += text
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;');
         }
       }
+      setFormat(new Set());
       closeMath();
     }
     return out.replace(/\s{2,}/g, ' ').trim();

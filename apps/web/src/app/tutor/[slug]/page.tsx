@@ -1,7 +1,7 @@
 import { notFound } from "next/navigation";
 import { SkeletonPage } from "@/components/skeleton-page";
 import { TutorGroupsList } from "@/components/phase1b/tutor-groups-list";
-import { SessionsList } from "@/components/phase1c/sessions-list";
+import { SessionDayBoard } from "@/components/shared/session-day-board";
 import { AttendanceMarker } from "@/components/phase1d/attendance-marker";
 import { AttendanceRecapBox } from "@/components/phase1d/attendance-recap-box";
 import { MaterialsManager } from "@/components/phase3a/materials-manager";
@@ -32,11 +32,11 @@ export default async function TutorMenuPage({
 	if (slug === "kelompok") return <TutorGroupsList />;
 	if (slug === "jadwal-sesi")
 		return (
-			<SessionsList
+			<SessionDayBoard
 				endpoint="/sessions/mine"
 				title="Jadwal / Sesi Saya"
-				subtitle="Sesi yang Anda ampu — tutor per sesi bisa berbeda."
-				hideList
+				subtitle="Sesi yang Anda ampu — tutor per sesi bisa berbeda. Ketuk tanggal untuk melihat jadwal hari itu."
+				absenBasePath="/tutor/absensi"
 			/>
 		);
 	if (slug === "absensi")

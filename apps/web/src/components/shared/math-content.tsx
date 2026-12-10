@@ -1,6 +1,6 @@
 'use client';
 
-import { Fragment, useMemo } from 'react';
+import { Fragment, useEffect, useMemo, useState } from 'react';
 import katex from 'katex';
 import 'katex/dist/katex.min.css';
 
@@ -34,6 +34,11 @@ const TABLE_BLOCK_RE = /\[TABEL\]\s*\n([\s\S]*?)\n?\s*\[\/TABEL\]/g;
 export function plainPreview(text: string | null | undefined, max = 100): string {
   const t = String(text ?? '')
     .replace(TABLE_BLOCK_RE, ' ▦ [tabel] ')
+    // Tag format HTML (dari editor/import Word) tidak tampil mentah di preview.
+    .replace(/<\/?(b|strong|i|em|u|ins|sub|sup|s|strike|del|ul|ol|li|br|div|p)(\s[^>]*)?>/gi, ' ')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&amp;/g, '&')
     .replace(/\s+/g, ' ')
     .trim();
   return t.length > max ? `${t.slice(0, max)}…` : t;
@@ -76,6 +81,123 @@ function pushMathSegments(segments: Segment[], text: string) {
   if (last < text.length) segments.push({ kind: 'text', value: text.slice(last) });
 }
 
+/** Tag format inline yang boleh dirender — hasil editor & import Word. */
+const FORMAT_TAGS: Record<string, 'strong' | 'em' | 'u' | 'sub' | 'sup' | 's'> = {
+  b: 'strong', strong: 'strong',
+  i: 'em', em: 'em',
+  u: 'u', ins: 'u',
+  sub: 'sub', sup: 'sup',
+  s: 's', strike: 's', del: 's',
+};
+
+/** true bila teks mengandung tag format inline dari whitelist. */
+export function hasFormatHtml(text: string): boolean {
+  return /<\/?(b|strong|i|em|u|ins|sub|sup|s|strike|del|ul|ol|li)(\s[^>]*)?>/i.test(text);
+}
+
+/**
+ * Render satu text-node: pecah jadi teks + KaTeX inline/display + baris baru.
+ * Dipakai di dalam elemen format (DOM-walk) maupun jalur teks polos.
+ */
+function renderTextNode(text: string, keyPrefix: string) {
+  const pieces: React.ReactNode[] = [];
+  const re = /\$\$([^$]+?)\$\$|\$([^$\n]+?)\$/g;
+  let last = 0;
+  let m: RegExpExecArray | null;
+  let k = 0;
+  const pushPlain = (value: string) => {
+    if (!value) return;
+    value.split('\n').forEach((line, i, arr) => {
+      if (line) pieces.push(<Fragment key={`${keyPrefix}-t${k++}`}>{line}</Fragment>);
+      if (i < arr.length - 1) pieces.push(<br key={`${keyPrefix}-br${k++}`} />);
+    });
+  };
+  while ((m = re.exec(text)) !== null) {
+    pushPlain(text.slice(last, m.index));
+    const tex = m[1] !== undefined ? m[1] : m[2];
+    const display = m[1] !== undefined;
+    pieces.push(
+      <span key={`${keyPrefix}-m${k++}`} className={display ? 'block max-w-full overflow-x-auto py-1' : 'inline-block max-w-full overflow-x-auto align-middle'}>
+        <MathSpan tex={tex} display={display} />
+      </span>,
+    );
+    last = m.index + m[0].length;
+  }
+  pushPlain(text.slice(last));
+  return pieces;
+}
+
+/**
+ * Walk DOM hasil DOMParser → elemen React. Hanya FORMAT_TAGS yang jadi
+ * elemen format; elemen lain di-unwrap (anak tetap dirender) supaya tidak
+# ada markup asing yang lolos. <br>/<p>/<div> jadi baris baru.
+ */
+function renderDomNodes(nodes: NodeListOf<ChildNode> | ChildNode[], keyPrefix: string): React.ReactNode[] {
+  const out: React.ReactNode[] = [];
+  let k = 0;
+  nodes.forEach((node) => {
+    const key = `${keyPrefix}-${k++}`;
+    if (node.nodeType === Node.TEXT_NODE) {
+      out.push(...renderTextNode(node.textContent ?? '', key));
+      return;
+    }
+    if (node.nodeType !== Node.ELEMENT_NODE) return;
+    const el = node as Element;
+    const tag = el.tagName.toLowerCase();
+    if (tag === 'br') {
+      out.push(<br key={key} />);
+      return;
+    }
+    if (tag === 'div' || tag === 'p') {
+      // Paragraf/div = pemisah baris (konten editor multi-baris).
+      if (out.length) out.push(<br key={`${key}-br`} />);
+      out.push(...renderDomNodes(Array.from(el.childNodes), key));
+      return;
+    }
+    if (tag === 'ul' || tag === 'ol') {
+      const ListTag = tag;
+      out.push(
+        <ListTag key={key} className={tag === 'ul' ? 'list-disc pl-5 my-1' : 'list-decimal pl-5 my-1'}>
+          {renderDomNodes(Array.from(el.childNodes), key)}
+        </ListTag>,
+      );
+      return;
+    }
+    if (tag === 'li') {
+      out.push(<li key={key}>{renderDomNodes(Array.from(el.childNodes), key)}</li>);
+      return;
+    }
+    // script/style dibuang beserta isinya — bukan konten soal.
+    if (tag === 'script' || tag === 'style') return;
+    const mapped = FORMAT_TAGS[tag];
+    if (mapped) {
+      const Tag = mapped;
+      out.push(
+        <Tag key={key}>{renderDomNodes(Array.from(el.childNodes), key)}</Tag>,
+      );
+      return;
+    }
+    // Tag tidak dikenal: unwrap — anak tetap tampil, tag-nya hilang.
+    out.push(...renderDomNodes(Array.from(el.childNodes), key));
+  });
+  return out;
+}
+
+/** Render string berformat HTML subset + KaTeX — client-only (DOMParser). */
+export function RichMathContent({ html, className }: { html: string; className?: string }) {
+  // DOMParser hanya ada di client — render kosong sampai mounted supaya
+  // SSR dan hydration pertama persis sama (tidak ada mismatch).
+  const [mounted, setMounted] = useState(false);
+  useEffect(() => setMounted(true), []);
+  const nodes = useMemo(() => {
+    if (!mounted) return null;
+    const doc = new DOMParser().parseFromString(html, 'text/html');
+    return renderDomNodes(Array.from(doc.body.childNodes), 'r');
+  }, [html, mounted]);
+  if (!nodes) return <span className={className} />;
+  return <span className={className}>{nodes}</span>;
+}
+
 function MathSpan({ tex, display }: { tex: string; display: boolean }) {
   const html = useMemo(() => {
     try {
@@ -103,6 +225,10 @@ function MathSpan({ tex, display }: { tex: string; display: boolean }) {
 export function MathContent({ text, className }: { text: string | null | undefined; className?: string }) {
   const segments = useMemo(() => parseSegments(text ?? ''), [text]);
   if (!text) return null;
+  // Konten berformat (editor/import Word): render lewat DOM-walk whitelist.
+  if (hasFormatHtml(text)) {
+    return <RichMathContent html={text} className={className} />;
+  }
 
   return (
     <span className={className}>

@@ -1795,6 +1795,18 @@ export class EnrollmentsService {
         where: { id: e.studentId, isExternal: true },
         data: { isExternal: false },
       });
+      // Roster semua sesi SCHEDULED mendatang ikut diisi — siswa yang ditempatkan
+      // setelah sesi digenerate tetap muncul di daftar absen tutor.
+      const futureSessions = await tx.session.findMany({
+        where: { groupId: group.id, status: 'SCHEDULED', startsAt: { gte: new Date() } },
+        select: { id: true },
+      });
+      if (futureSessions.length) {
+        await tx.sessionStudent.createMany({
+          data: futureSessions.map((s) => ({ sessionId: s.id, studentId: e.studentId })),
+          skipDuplicates: true,
+        });
+      }
       return tx.enrollment.update({
         where: { id },
         data: { status: 'PLACED', groupId: group.id },

@@ -672,7 +672,7 @@ export class ExamAttemptsService {
 
     const now = new Date();
     const lateByMs = now.getTime() - attempt.exam.scheduledEndAt.getTime();
-    const lateBy = lateByMs > 0 ? Math.floor(lateByMs) : null;
+    const lateBy = lateByMs > 0 ? Math.min(Math.floor(lateByMs), 2147483647) : null;
 
     // Grade the attempt
     const graded = await this.gradeAttempt(attemptId);
@@ -951,7 +951,7 @@ export class ExamAttemptsService {
 
     const now = new Date();
     const lateByMs = now.getTime() - attempt.exam.scheduledEndAt.getTime();
-    const lateBy = lateByMs > 0 ? Math.floor(lateByMs) : null;
+    const lateBy = lateByMs > 0 ? Math.min(Math.floor(lateByMs), 2147483647) : null;
 
     // Grade the attempt (idempotent: recompute deterministik per answer)
     const graded = await this.gradeAttempt(attemptId);

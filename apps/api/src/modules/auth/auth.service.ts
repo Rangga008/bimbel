@@ -108,15 +108,24 @@ export class AuthService {
     const id = identifier.trim();
     if (id.includes('@')) {
       const user = await this.usersService.findByEmailWithRoles(id);
-      if (!user || !user.isActive) {
-        this.invalidCredentials();
+      if (!user) {
+        throw new UnauthorizedException(
+          'Email tidak terdaftar. Periksa penulisan atau daftar dulu.',
+        );
+      }
+      if (!user.isActive) {
+        throw new UnauthorizedException(
+          'Akun ini nonaktif — hubungi admin bimbel untuk mengaktifkan kembali.',
+        );
       }
       const passwordMatches = await bcrypt.compare(
         password,
         user.passwordHash,
       );
       if (!passwordMatches) {
-        this.invalidCredentials();
+        throw new UnauthorizedException(
+          'Kata sandi salah. Coba lagi atau minta admin mengatur ulang.',
+        );
       }
       return user;
     }
@@ -128,12 +137,21 @@ export class AuthService {
     const candidates = await this.usersService.findAllByPhoneWithRoles(
       this.phoneVariants(id),
     );
-    for (const user of candidates) {
-      if (!user.isActive) continue;
+    const active = candidates.filter((u) => u.isActive);
+    if (!active.length) {
+      throw new UnauthorizedException(
+        candidates.length
+          ? 'Akun dengan nomor HP ini nonaktif — hubungi admin bimbel.'
+          : 'Nomor HP tidak terdaftar. Periksa penulisan atau daftar dulu.',
+      );
+    }
+    for (const user of active) {
       const matches = await bcrypt.compare(password, user.passwordHash);
       if (matches) return user;
     }
-    this.invalidCredentials();
+    throw new UnauthorizedException(
+      'Kata sandi salah. Coba lagi atau minta admin mengatur ulang.',
+    );
   }
 
   private signAccessToken(authUser: AuthenticatedUser): string {
