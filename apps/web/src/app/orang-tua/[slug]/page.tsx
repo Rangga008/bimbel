@@ -1,6 +1,6 @@
 import { notFound } from "next/navigation";
 import { ParentEnrollments } from "@/components/enrollments/parent-enrollments";
-import { SessionsList } from "@/components/phase1c/sessions-list";
+import { SessionDayBoard } from "@/components/shared/session-day-board";
 import { ParentAttendanceView } from "@/components/phase1d/parent-attendance-view";
 import { NotificationsInbox } from "@/components/phase1d/notifications-inbox";
 import { ParentPayments } from "@/components/phase2b/parent-payments";
@@ -25,11 +25,11 @@ export default async function OrangTuaMenuPage({
 	if (slug === "pembayaran") return <ParentPayments />;
 	if (slug === "jadwal")
 		return (
-			<SessionsList
+			<SessionDayBoard
 				endpoint="/sessions/mine-children"
 				title="Jadwal Anak"
-				subtitle="Jadwal sesi semua anak yang terhubung ke akun ini."
-				hideList
+				subtitle="Jadwal sesi semua anak yang terhubung ke akun ini — lengkap dengan kehadirannya."
+				showAttendance
 			/>
 		);
 	if (slug === "kehadiran") return <ParentAttendanceView />;

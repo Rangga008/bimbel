@@ -42,17 +42,29 @@ const STATUS_BADGE: Record<string, { variant: "secondary" | "outline" | "destruc
 	CANCELLED: { variant: "destructive", label: "Dibatalkan" },
 };
 
+/** Warna badge kehadiran — selaras dengan pill absensi (H hijau, T kuning, S oranye, I biru, A merah). */
+const ATTEND_BADGE: Record<string, { letter: string; label: string; cls: string }> = {
+	HADIR: { letter: "H", label: "Hadir", cls: "border-green-600/40 bg-green-600/10 text-green-700 dark:text-green-400" },
+	TERLAMBAT: { letter: "T", label: "Terlambat", cls: "border-amber-500/40 bg-amber-500/10 text-amber-700 dark:text-amber-400" },
+	SAKIT: { letter: "S", label: "Sakit", cls: "border-orange-500/40 bg-orange-500/10 text-orange-700 dark:text-orange-400" },
+	IZIN: { letter: "I", label: "Izin", cls: "border-sky-500/40 bg-sky-500/10 text-sky-700 dark:text-sky-400" },
+	ALFA: { letter: "A", label: "Alfa", cls: "border-red-600/40 bg-red-600/10 text-red-700 dark:text-red-400" },
+};
+
 export function SessionDayBoard({
 	endpoint,
 	title,
 	subtitle,
 	absenBasePath,
+	showAttendance = false,
 }: {
 	endpoint: string;
 	title: string;
 	subtitle?: string;
 	/** Bila diisi, kartu sesi menampilkan tombol Absen menuju `<base>?session=<id>`. */
 	absenBasePath?: string;
+	/** Tampilkan badge kehadiran dari attendanceMarks (siswa/ortu) + status "belum diabsen" untuk sesi lampau. */
+	showAttendance?: boolean;
 }) {
 	const today = new Date();
 	const todayKey = dayKey(today);
@@ -144,6 +156,28 @@ export function SessionDayBoard({
 											</span>
 										) : null}
 									</div>
+									{s.childNames?.length ? (
+										<p className="text-xs text-muted-foreground">Untuk: {s.childNames.join(", ")}</p>
+									) : null}
+									{showAttendance && !cancelled ? (
+										<div className="mt-0.5 flex flex-wrap items-center gap-1.5">
+											{(s.attendanceMarks ?? []).map((m, i) => {
+												const cfg = ATTEND_BADGE[m.status] ?? { letter: "?", label: m.status, cls: "border-muted bg-muted/40 text-muted-foreground" };
+												return (
+													<span
+														key={`${m.name}-${i}`}
+														title={`${m.name}: ${cfg.label}`}
+														className={cn("inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-medium", cfg.cls)}
+													>
+														<span className="font-semibold">{cfg.letter}</span> {m.name.split(" ")[0]} · {cfg.label}
+													</span>
+												);
+											})}
+											{(s.attendanceMarks ?? []).length === 0 && new Date(s.endsAt).getTime() < Date.now() ? (
+												<span className="text-[11px] text-muted-foreground">Absen belum diisi</span>
+											) : null}
+										</div>
+									) : null}
 									{s.tutorAbsenceNote ? (
 										<p className="text-xs text-amber-700 dark:text-amber-400">Tutor lapor berhalangan: {s.tutorAbsenceNote}</p>
 									) : null}

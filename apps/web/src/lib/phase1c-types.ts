@@ -49,6 +49,8 @@ export interface SessionItem {
   room: { id: string; name: string } | null;
   /** Nama anak ortu di kelompok sesi — hanya diisi endpoint /sessions/mine-children & dashboard ortu. */
   childNames?: string[];
+  /** Absen per sesi — diisi /sessions/mine-student (diri sendiri) & /sessions/mine-children (anak-anak ortu). */
+  attendanceMarks?: Array<{ name: string; status: string }>;
   subject?: { id: string; code: string; name: string } | null;
   schedule?: { id: string; subject?: { code: string; name: string } | null } | null;
   _count: { overrides: number };

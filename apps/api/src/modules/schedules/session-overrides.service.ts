@@ -102,7 +102,7 @@ export class SessionOverridesService {
       select: { groupId: true },
     });
     const groupIds = memberships.map((m) => m.groupId);
-    return this.prisma.session.findMany({
+    const sessions = await this.prisma.session.findMany({
       where: {
         groupId: { in: groupIds.length ? groupIds : ['__none__'] },
         // Roster per-sesi — siswa hanya melihat sesi yang menjadwalkannya.
@@ -112,10 +112,24 @@ export class SessionOverridesService {
       include: {
         ...sessionListInclude,
         overrides: { where: { studentId: student.id } },
+        attendances: {
+          where: { studentId: student.id },
+          select: {
+            status: true,
+            student: { select: { user: { select: { name: true } } } },
+          },
+        },
       },
       orderBy: { startsAt: 'asc' },
       take: q.take ?? 200,
     });
+    return sessions.map((s) => ({
+      ...s,
+      attendanceMarks: s.attendances.map((a) => ({
+        name: a.student.user.name,
+        status: a.status,
+      })),
+    }));
   }
 
   async mineForTutor(userId: string, q: SessionsQueryDto) {
@@ -165,6 +179,13 @@ export class SessionOverridesService {
             student: { select: { id: true, user: { select: { name: true } } } },
           },
         },
+        attendances: {
+          where: { studentId: { in: studentIds } },
+          select: {
+            status: true,
+            student: { select: { user: { select: { name: true } } } },
+          },
+        },
       },
       orderBy: { startsAt: 'asc' },
       take: q.take ?? 200,
@@ -174,6 +195,11 @@ export class SessionOverridesService {
       // Nama anak yang dijadwalkan di sesi ini (roster), bukan semua anak
       // di kelompok — supaya ortu multi-anak tahu sesi ini milik siapa.
       childNames: s.students.map((st) => st.student.user.name),
+      // Absen anak per sesi — ortu memantau kehadiran langsung dari jadwal.
+      attendanceMarks: s.attendances.map((a) => ({
+        name: a.student.user.name,
+        status: a.status,
+      })),
     }));
   }
 }

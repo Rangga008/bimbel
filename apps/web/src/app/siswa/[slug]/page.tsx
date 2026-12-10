@@ -1,5 +1,5 @@
 import { notFound } from "next/navigation";
-import { SessionsList } from "@/components/phase1c/sessions-list";
+import { SessionDayBoard } from "@/components/shared/session-day-board";
 import { NotificationsInbox } from "@/components/phase1d/notifications-inbox";
 import { StudentAttendanceView } from "@/components/phase1d/parent-attendance-view";
 import { MaterialsManager } from "@/components/phase3a/materials-manager";
@@ -23,11 +23,11 @@ export default async function SiswaMenuPage({
 	if (!item) notFound();
 	if (slug === "jadwal")
 		return (
-			<SessionsList
+			<SessionDayBoard
 				endpoint="/sessions/mine-student"
 				title="Jadwal Saya"
 				subtitle="Jadwal sesi kelompok Anda, termasuk susulan per-siswa bila ada."
-				hideList
+				showAttendance
 			/>
 		);
 	if (slug === "materi")
