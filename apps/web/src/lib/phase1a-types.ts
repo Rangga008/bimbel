@@ -39,6 +39,10 @@ export interface StudentItem {
       _count?: { members: number; tutors: number };
     };
   }>;
+  /** Ringkas — hanya di endpoint list, untuk label jenjang siswa. */
+  enrollments?: Array<{
+    level: { id: string; name: string } | null;
+  }>;
 }
 
 export interface InvoiceItemRow {

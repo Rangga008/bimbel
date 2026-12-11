@@ -61,6 +61,53 @@ const EDIT_FIELDS: Phase1aField[] = [
   { name: 'isExternal', label: 'Asal daftar', options: [ { value: 'true', label: 'Daftar mandiri / orang luar' }, { value: 'false', label: 'Siswa GFS' } ] },
 ];
 
+/** Kelas (kelompok) yang diikuti siswa — maks 3 badge, sisanya "+N". */
+function KelasCell({ student, td }: { student: StudentItem; td: string }) {
+  const names = (student.groupMembers ?? [])
+    .map((m) => m.group?.name)
+    .filter((n): n is string => !!n);
+  if (names.length === 0) return <td className={`${td} text-muted-foreground`}>—</td>;
+  return (
+    <td className={td}>
+      <span className="flex max-w-56 flex-wrap gap-1">
+        {names.slice(0, 3).map((n, i) => (
+          <Badge key={`${n}-${i}`} variant="outline" className="whitespace-normal text-left text-xs font-normal">
+            {n}
+          </Badge>
+        ))}
+        {names.length > 3 ? (
+          <Badge variant="outline" className="text-xs font-normal" title={names.slice(3).join(', ')}>
+            +{names.length - 3}
+          </Badge>
+        ) : null}
+      </span>
+    </td>
+  );
+}
+
+/** Jenjang siswa — gabungan jenjang dari kelompok & pendaftaran, dedupe. */
+function JenjangCell({ student, td }: { student: StudentItem; td: string }) {
+  const names = new Set<string>();
+  for (const m of student.groupMembers ?? []) {
+    if (m.group?.level?.name) names.add(m.group.level.name);
+  }
+  for (const e of student.enrollments ?? []) {
+    if (e.level?.name) names.add(e.level.name);
+  }
+  if (names.size === 0) return <td className={`${td} text-muted-foreground`}>—</td>;
+  return (
+    <td className={td}>
+      <span className="flex max-w-40 flex-wrap gap-1">
+        {[...names].map((n) => (
+          <Badge key={n} variant="secondary" className="whitespace-normal text-left text-xs font-normal">
+            {n}
+          </Badge>
+        ))}
+      </span>
+    </td>
+  );
+}
+
 /** Halaman "Siswa" — data nyata untuk Admin Finance/Academic & Owner. */
 export function StudentsManager({ canManage, basePath }: { canManage: boolean; basePath: string }) {
   const queryClient = useQueryClient();
@@ -361,6 +408,8 @@ export function StudentsManager({ canManage, basePath }: { canManage: boolean; b
             <thead>
               <tr className="border-b bg-muted/50">
                 <th className={th}>Siswa</th>
+                <th className={th}>Kelas</th>
+                <th className={th}>Jenjang</th>
                 <th className={th}>Orang Tua</th>
                 <th className={th}>Asal Daftar</th>
                 <th className={th}>Status</th>
@@ -379,6 +428,8 @@ export function StudentsManager({ canManage, basePath }: { canManage: boolean; b
                       </span>
                     </span>
                   </td>
+                  <KelasCell student={student} td={td} />
+                  <JenjangCell student={student} td={td} />
                   <td className={`${td} text-muted-foreground`}>
                     {student.parentStudents.length > 0
                       ? student.parentStudents.map((l) => l.parent?.user?.name).join(', ')
