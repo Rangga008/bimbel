@@ -82,11 +82,13 @@ export class ExamAutoSubmitService implements OnModuleInit, OnModuleDestroy {
         select: { id: true },
       });
 
-      // Batas waktu pengerjaan per-attempt (durationMinutes) — ujian dengan
-      // jadwal berminggu-minggu membuat attempt yang ditinggal siswa menggantung
-      // berhari-hari walau jam pengerjaannya sendiri sudah lama habis. Interval
-      // tidak bisa dihitung di where Prisma, jadi kandidat dicari lewat SQL.
-      // Hanya ujian TANPA subtes — ujian bersubtes sudah diatur timer per-subtes.
+      // Batas waktu pengerjaan total per-attempt (durationMinutes) — ujian
+      // dengan jadwal berminggu-minggu membuat attempt yang ditinggal siswa
+      // menggantung berhari-hari walau jam pengerjaannya sendiri sudah lama
+      // habis. Interval tidak bisa dihitung di where Prisma, jadi kandidat
+      // dicari lewat SQL. Untuk ujian bersubtes, durationMinutes adalah jumlah
+      // durasi seluruh subtes (disinkron server saat ujian ditulis) — batas ini
+      // menutup attempt yang ditinggal di tengah/antar subtes.
       const durationExpired = await this.prisma.$queryRaw<Array<{ id: string }>>`
         SELECT a.id FROM exam_attempts a
         JOIN exams e ON e.id = a."examId"
@@ -94,7 +96,6 @@ export class ExamAutoSubmitService implements OnModuleInit, OnModuleDestroy {
           AND e."durationMinutes" IS NOT NULL
           AND e."durationMinutes" > 0
           AND a."startedAt" + make_interval(mins => e."durationMinutes") < now()
-          AND NOT EXISTS (SELECT 1 FROM exam_subtes s WHERE s."examId" = e.id)
       `;
 
       // Fetch seragam berdasar gabungan ID — bentuk baris konsisten apa pun

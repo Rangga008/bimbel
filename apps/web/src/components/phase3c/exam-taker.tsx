@@ -273,13 +273,13 @@ export function ExamTaker({ attemptId }: ExamTakerProps) {
   }, [attempt?.id, attempt?.status]);
 
   // Batas akhir efektif = yang lebih dulu dari jadwal tutup ujian ATAU
-  // jam pengerjaan per-attempt (durationMinutes — mulai dihitung saat siswa
-  // mulai). Ujian bersubtes memakai timer per-subtes, bukan durationMinutes.
+  // jam pengerjaan total per-attempt (durationMinutes — dihitung sejak siswa
+  // mulai). Untuk ujian bersubtes angka ini adalah jumlah durasi seluruh
+  // subtes — istirahat antar subtes ikut memakannya.
   const windowEnd = attempt ? new Date(attempt.exam.scheduledEndAt).getTime() : 0;
-  const attemptEnd =
-    attempt?.exam.durationMinutes && !(attempt.exam.subtes?.length)
-      ? new Date(attempt.startedAt).getTime() + attempt.exam.durationMinutes * 60_000
-      : null;
+  const attemptEnd = attempt?.exam.durationMinutes
+    ? new Date(attempt.startedAt).getTime() + attempt.exam.durationMinutes * 60_000
+    : null;
   const endTime = attemptEnd ? Math.min(windowEnd, attemptEnd) : windowEnd;
   const timeLeft = attempt ? Math.max(0, endTime - now) : 0;
 
@@ -557,7 +557,9 @@ export function ExamTaker({ attemptId }: ExamTakerProps) {
   const subtesEnd = activeSubtes && activeState?.startedAt
     ? new Date(activeState.startedAt).getTime() + activeSubtes.durationMinutes * 60_000
     : 0;
-  const subtesLeft = activeSubtes ? Math.max(0, subtesEnd - now) : 0;
+  // Batas total ujian (endTime) bisa memotong sebelum timer subtes sendiri —
+  // countdown menampilkan yang lebih dulu habis supaya tidak menyesatkan.
+  const subtesLeft = activeSubtes ? Math.max(0, Math.min(subtesEnd, endTime || subtesEnd) - now) : 0;
   // Subtes berikutnya yang bisa dimulai = subtes pertama yang belum dikumpulkan.
   const nextSubtesId =
     subtesList.find((s) => !subtesStates.some((st) => st.subtesId === s.id && st.submittedAt))?.id ??
@@ -1017,13 +1019,13 @@ export function ExamTaker({ attemptId }: ExamTakerProps) {
               <p className="text-xs text-muted-foreground">
                 {allSubtesDone
                   ? 'Semua subtes sudah dikumpulkan — kumpulkan ujian untuk mengakhiri.'
-                  : 'Ujian baru bisa dikumpulkan setelah semua subtes selesai dikerjakan.'}
+                  : 'Belum semua subtes selesai — mengumpulkan sekarang menilai jawaban apa adanya.'}
               </p>
               <Button
                 size="sm"
                 variant={allSubtesDone ? 'default' : 'outline'}
                 onClick={submitExam}
-                disabled={!allSubtesDone || subtesBusy}
+                disabled={subtesBusy}
                 className="shrink-0"
               >
                 Kumpulkan Ujian
@@ -1415,7 +1417,11 @@ export function ExamTaker({ attemptId }: ExamTakerProps) {
         onOpenChange={setSubmitConfirmOpen}
         tone="primary"
         title="Kumpulkan ujian sekarang?"
-        description="Jawaban yang sudah terisi akan dikirim dan tidak bisa diubah lagi."
+        description={
+          hasSubtes && !allSubtesDone
+            ? 'Masih ada subtes yang belum selesai — subtes yang belum dikerjakan/dikumpulkan dinilai kosong. Jawaban yang sudah terisi akan dikirim dan tidak bisa diubah lagi.'
+            : 'Jawaban yang sudah terisi akan dikirim dan tidak bisa diubah lagi.'
+        }
         confirmLabel="Ya, kumpulkan"
         onConfirm={doSubmitExam}
       />

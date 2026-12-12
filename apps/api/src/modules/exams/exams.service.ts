@@ -202,6 +202,31 @@ export class ExamsService {
     return { items, maxScore };
   }
 
+  /** Mode subtes: durasi total ujian = jumlah durasi seluruh subtesnya.
+   *  Sumber kebenaran tunggal — penegakan batas waktu total per-attempt
+   *  (scheduler auto-submit + penolakan jawaban) hanya konsisten bila angka
+   *  ini selalu sinkron dengan timer per-subtes. Dipanggil setelah setiap
+   *  penulisan ujian; ujian tanpa subtes tidak disentuh. */
+  private async syncDurationFromSubtes(
+    db: PrismaService | Parameters<Parameters<PrismaService['$transaction']>[0]>[0],
+    examId: string,
+  ) {
+    const agg = await db.examSubtes.aggregate({
+      where: { examId },
+      _sum: { durationMinutes: true },
+      _count: { _all: true },
+    });
+    if (agg._count._all > 0) {
+      const derived = agg._sum.durationMinutes ?? null;
+      await db.exam.update({
+        where: { id: examId },
+        data: { durationMinutes: derived },
+      });
+      return derived as number | null;
+    }
+    return undefined;
+  }
+
   /**
    * Tulis ulang subtes + item + kelompok ujian dalam satu transaksi.
    * `subtesIdx` pada item dipetakan ke id subtes yang baru dibuat.
@@ -356,6 +381,7 @@ export class ExamsService {
         subtes: dto.subtes,
         groupIds: dto.groupIds,
       });
+      await this.syncDurationFromSubtes(tx, exam.id);
 
       return tx.exam.findUniqueOrThrow({
         where: { id: exam.id },
@@ -553,12 +579,14 @@ export class ExamsService {
           },
         });
 
+        const derived = await this.syncDurationFromSubtes(tx, id);
+        if (derived !== undefined) updated.durationMinutes = derived;
         return updated;
       });
     }
 
     // Update tanpa mengubah struktur soal/subtes/kelompok
-    return this.prisma.exam.update({
+    const updatedPlain = await this.prisma.exam.update({
       where: { id },
       data: {
         programId: dto.programId,
@@ -590,6 +618,9 @@ export class ExamsService {
         },
       },
     });
+    const derived = await this.syncDurationFromSubtes(this.prisma, id);
+    if (derived !== undefined) updatedPlain.durationMinutes = derived;
+    return updatedPlain;
   }
 
   async delete(id: string, actor?: AuthenticatedUser) {

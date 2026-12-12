@@ -48,6 +48,54 @@ export function emptySubtes(base?: Partial<QuestionPickerFilters>): ExamSubtesFo
   };
 }
 
+/** Parse menit subtes (input string) — kosong/tidak valid dianggap 0. */
+function subtesMinutes(v: string): number {
+  const n = parseInt(v, 10);
+  return Number.isFinite(n) && n > 0 ? n : 0;
+}
+
+/** Total durasi ujian mode subtes = jumlah durasi seluruh subtes. */
+export function subtesTotalMinutes(subtes: ExamSubtesForm[]): number {
+  return subtes.reduce((t, s) => t + subtesMinutes(s.durationMinutes), 0);
+}
+
+/** Sinkronisasi arah-atas: durasi total mengikuti jumlah subtes. Total lama
+ *  dipertahankan selama belum ada subtes berdurasi — supaya mengaktifkan mode
+ *  subtes tidak menghapus total yang sudah diketik. */
+function withSyncedTotal(form: ExamFormState): ExamFormState {
+  if (!form.subtes.length) return form;
+  const total = subtesTotalMinutes(form.subtes);
+  if (total === 0 && form.durationMinutes) return form;
+  return { ...form, durationMinutes: total > 0 ? total : undefined };
+}
+
+/** Sinkronisasi arah-bawah: mengubah durasi total menskala durasi subtes
+ *  secara proporsional (pembulatan, selisih dibebankan ke subtes terbesar)
+ *  supaya jumlahnya tepat sama dengan total baru. */
+function rescaleSubtesToTotal(subtes: ExamSubtesForm[], newTotal: number): ExamSubtesForm[] {
+  if (!subtes.length || !(newTotal > 0)) return subtes;
+  const cur = subtes.map((s) => subtesMinutes(s.durationMinutes));
+  const sum = cur.reduce((a, b) => a + b, 0);
+  let next: number[];
+  if (sum === 0) {
+    // Belum ada distribusi — ratakan; sisa pembagian ke subtes terakhir.
+    const base = Math.floor(newTotal / subtes.length);
+    next = subtes.map(() => base);
+    next[next.length - 1] += newTotal - base * subtes.length;
+  } else {
+    next = cur.map((d) => Math.max(1, Math.round((d * newTotal) / sum)));
+    const drift = newTotal - next.reduce((a, b) => a + b, 0);
+    if (drift !== 0) {
+      let biggest = 0;
+      next.forEach((v, i) => {
+        if (v > next[biggest]) biggest = i;
+      });
+      next[biggest] = Math.max(1, next[biggest] + drift);
+    }
+  }
+  return subtes.map((s, i) => ({ ...s, durationMinutes: String(next[i]) }));
+}
+
 export interface ExamFormState {
   category: string;
   title: string;
@@ -159,10 +207,12 @@ export function ExamForm({
   };
 
   const updateSubtes = (idx: number, patch: Partial<ExamSubtesForm>) => {
-    onChange({
-      ...form,
-      subtes: form.subtes.map((s, i) => (i === idx ? { ...s, ...patch } : s)),
-    });
+    onChange(
+      withSyncedTotal({
+        ...form,
+        subtes: form.subtes.map((s, i) => (i === idx ? { ...s, ...patch } : s)),
+      }),
+    );
   };
 
   const subtesMode = form.subtes.length > 0;
@@ -487,16 +537,34 @@ export function ExamForm({
             value={form.durationMinutes || ''}
             placeholder="Mis. 60"
             onChange={(e) =>
+              // Hanya simpan angkanya — rescale subtes menunggu onBlur: rescale
+              // per keystroke akan menskala ulang distribusi yang baru saja
+              // diskala (angka 120 terbaca 1 lalu 12 lalu 120) dan merusak
+              // proporsi durasi subtes secara permanen.
               onChange({
                 ...form,
                 durationMinutes: e.target.value ? parseInt(e.target.value) : undefined,
               })
             }
+            onBlur={(e) => {
+              // Mode subtes: total mengatur pembagian ke bawah — durasi subtes
+              // diskala proporsional supaya jumlahnya tepat sama dengan total.
+              const val = e.target.value ? parseInt(e.target.value) : 0;
+              if (subtesMode && val > 0 && val !== subtesTotalMinutes(form.subtes)) {
+                onChange({
+                  ...form,
+                  durationMinutes: val,
+                  subtes: rescaleSubtesToTotal(form.subtes, val),
+                });
+              }
+            }}
           />
           {subtesMode ? (
             <p className="text-xs text-muted-foreground">
-              Mode subtes aktif — durasi per subtes diatur di tiap subtes di bawah;
-              kolom ini hanya info total untuk tampilan.
+              Total waktu duduk siswa — otomatis menjumlah dari durasi subtes;
+              mengubahnya di sini menyesuaikan pembagian subtes secara proporsional.
+              Attempt dikumpulkan otomatis begitu total ini habis sejak siswa mulai,
+              jadi istirahat antar subtes ikut memakan waktu total.
             </p>
           ) : (
             <p className="text-xs text-muted-foreground">
@@ -719,7 +787,7 @@ export function ExamForm({
                       size="sm"
                       className="h-7 text-destructive"
                       onClick={() =>
-                        onChange({ ...form, subtes: form.subtes.filter((_, i) => i !== idx) })
+                        onChange(withSyncedTotal({ ...form, subtes: form.subtes.filter((_, i) => i !== idx) }))
                       }
                     >
                       <Trash2 className="h-3.5 w-3.5" />
@@ -769,13 +837,15 @@ export function ExamForm({
                 size="sm"
                 className="w-fit"
                 onClick={() =>
-                  onChange({
-                    ...form,
-                    subtes: [
-                      ...form.subtes,
-                      emptySubtes({ ...form.pickerFilters, subjectId: '' }),
-                    ],
-                  })
+                  onChange(
+                    withSyncedTotal({
+                      ...form,
+                      subtes: [
+                        ...form.subtes,
+                        emptySubtes({ ...form.pickerFilters, subjectId: '' }),
+                      ],
+                    }),
+                  )
                 }
               >
                 <Plus className="mr-1 h-4 w-4" /> Tambah Subtes

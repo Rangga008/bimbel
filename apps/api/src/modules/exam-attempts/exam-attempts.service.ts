@@ -384,12 +384,7 @@ export class ExamAttemptsService {
       where: { id: attemptId },
       include: {
         exam: {
-          select: {
-            status: true,
-            scheduledEndAt: true,
-            durationMinutes: true,
-            subtes: { select: { id: true }, take: 1 },
-          },
+          select: { status: true, scheduledEndAt: true, durationMinutes: true },
         },
       },
     });
@@ -404,13 +399,12 @@ export class ExamAttemptsService {
     if (attempt.status !== 'IN_PROGRESS') {
       throw new BadRequestException('Attempt ini sudah dikumpulkan.');
     }
-    // Batas waktu pengerjaan per-attempt (durationMinutes) — berlaku untuk
-    // ujian tanpa subtes (ujian bersubtes diatur timer per-subtes). Tanpa
-    // guard ini siswa bisa terus menjawab melewati jam pengerjaannya selama
-    // jadwal ujian masih terbuka.
+    // Batas waktu pengerjaan total per-attempt (durationMinutes). Untuk ujian
+    // bersubtes angka ini adalah jumlah durasi seluruh subtes (disinkron server)
+    // sehingga istirahat antar subtes ikut memakan waktu total — tanpa guard
+    // ini attempt yang ditinggal siswa menggantung sampai jadwal ujian tutup.
     if (
       attempt.exam.durationMinutes &&
-      attempt.exam.subtes.length === 0 &&
       Date.now() > attempt.startedAt.getTime() + attempt.exam.durationMinutes * 60_000
     ) {
       throw new BadRequestException(
@@ -554,6 +548,7 @@ export class ExamAttemptsService {
           select: {
             status: true,
             scheduledEndAt: true,
+            durationMinutes: true,
             subtes: { orderBy: { sortOrder: 'asc' as const }, select: { id: true, name: true } },
           },
         },
@@ -572,6 +567,14 @@ export class ExamAttemptsService {
     }
     if (attempt.exam.status === 'ENDED' || new Date() > attempt.exam.scheduledEndAt) {
       throw new BadRequestException('Waktu ujian sudah habis.');
+    }
+    // Batas total per-attempt — memulai subtes baru setelah waktu duduk habis
+    // hanya membuang waktu; attempt akan disapu auto-submit dalam hitungan detik.
+    if (
+      attempt.exam.durationMinutes &&
+      Date.now() > attempt.startedAt.getTime() + attempt.exam.durationMinutes * 60_000
+    ) {
+      throw new BadRequestException('Waktu pengerjaan Anda sudah habis.');
     }
     const order = attempt.exam.subtes.map((s) => s.id);
     const idx = order.indexOf(subtesId);
