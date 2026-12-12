@@ -43,6 +43,16 @@ export class UpdateStudentDto {
   @IsOptional()
   @IsString()
   @MaxLength(30)
+  schoolGrade?: string | null;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(30)
+  schoolLevel?: string | null;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(30)
   nis?: string | null;
 
   @IsOptional()

@@ -14,6 +14,10 @@ export interface StudentItem {
   dateOfBirth: string | null;
   address: string | null;
   schoolOrigin?: string | null;
+  /** Kelas di sekolah (mis. "9") — catatan profil, bukan penempatan bimbel. */
+  schoolGrade?: string | null;
+  /** Jenjang sekolah (SD/SMP/SMA/SMK/Lainnya) — catatan profil. */
+  schoolLevel?: string | null;
   /** true = daftar sendiri lewat /daftar-siswa (orang luar); false = dibuat admin/ortu. */
   isExternal?: boolean;
   nis?: string | null;

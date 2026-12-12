@@ -110,6 +110,14 @@ const EDIT_FIELDS: Phase1aField[] = [
   { name: 'dateOfBirth', label: 'Tanggal lahir', type: 'date' },
   { name: 'address', label: 'Alamat', placeholder: 'Jl. ...' },
   { name: 'schoolOrigin', label: 'Asal sekolah', placeholder: 'SMPN 1 ...' },
+  { name: 'schoolGrade', label: 'Kelas di sekolah', placeholder: 'mis. 9' },
+  { name: 'schoolLevel', label: 'Jenjang sekolah', options: [
+    { value: 'SD', label: 'SD' },
+    { value: 'SMP', label: 'SMP' },
+    { value: 'SMA', label: 'SMA' },
+    { value: 'SMK', label: 'SMK' },
+    { value: 'Lainnya', label: 'Lainnya (alumni / gap year / dll)' },
+  ] },
   { name: 'gender', label: 'Jenis kelamin', options: [ { value: 'M', label: 'Laki-laki' }, { value: 'F', label: 'Perempuan' }, { value: 'OTHER', label: 'Lainnya' } ] },
   { name: 'isActive', label: 'Status akun', options: [ { value: 'true', label: 'Aktif' }, { value: 'false', label: 'Nonaktif' } ] },
   { name: 'isExternal', label: 'Asal daftar', options: [ { value: 'true', label: 'Daftar mandiri / orang luar' }, { value: 'false', label: 'Siswa GFS' } ] },
@@ -377,6 +385,8 @@ export function StudentDetailPage({ studentId, basePath, canManage }: { studentI
           // null → benar-benar dikosongkan; undefined berarti "jangan ubah".
           address: editForm.address || null,
           schoolOrigin: editForm.schoolOrigin || null,
+          schoolGrade: editForm.schoolGrade || null,
+          schoolLevel: editForm.schoolLevel || null,
           isActive:
             editForm.isActive === ''
               ? undefined
@@ -533,6 +543,8 @@ export function StudentDetailPage({ studentId, basePath, canManage }: { studentI
       gender: s.gender ?? '',
       address: s.address ?? '',
       schoolOrigin: s.schoolOrigin ?? '',
+      schoolGrade: s.schoolGrade ?? '',
+      schoolLevel: s.schoolLevel ?? '',
       isActive: String(s.isActive),
       isExternal: String(s.isExternal),
     });
@@ -582,6 +594,11 @@ export function StudentDetailPage({ studentId, basePath, canManage }: { studentI
               </div>
               <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
                 <School className="size-3.5 shrink-0" /> Asal sekolah: {s.schoolOrigin || '—'}
+                {s.schoolGrade || s.schoolLevel ? (
+                  <span>
+                    · {[s.schoolGrade ? `Kelas ${s.schoolGrade}` : '', s.schoolLevel ?? ''].filter(Boolean).join(' ')}
+                  </span>
+                ) : null}
               </p>
               <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
                 <MapPin className="size-3.5 shrink-0" /> Alamat: {s.address || '—'}

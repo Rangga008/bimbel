@@ -62,6 +62,16 @@ export class CreateStudentDto {
   @IsOptional()
   @IsString()
   @MaxLength(30)
+  schoolGrade?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(30)
+  schoolLevel?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(30)
   nis?: string;
 
   @IsOptional()

@@ -156,6 +156,10 @@ model Student {
   dateOfBirth DateTime?
   address   String?
   schoolOrigin String?
+  /// Kelas siswa di sekolahnya (mis. "9", "XII") — catatan profil, bukan penempatan bimbel.
+  schoolGrade String?
+  /// Jenjang sekolah siswa (SD/SMP/SMA/SMK/Lainnya) — catatan profil, bukan jenjang program bimbel.
+  schoolLevel String?
   /// Nomor induk siswa bimbel (mis. GFS….) — opsional, tampil di laporan cetak.
   nis       String?
   /// Pilihan jurusan sekolah lanjut (khusus jenjang SMA/UTBK) — tampil di laporan.

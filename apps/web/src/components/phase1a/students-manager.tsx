@@ -31,6 +31,14 @@ const CREATE_FIELDS: Phase1aField[] = [
   { name: 'dateOfBirth', label: 'Tanggal lahir (opsional)', type: 'date' },
   { name: 'address', label: 'Alamat (opsional)', placeholder: 'Jl. ...' },
   { name: 'schoolOrigin', label: 'Asal sekolah (opsional)', placeholder: 'SMPN 1 ...' },
+  { name: 'schoolGrade', label: 'Kelas di sekolah (opsional)', placeholder: 'mis. 9' },
+  { name: 'schoolLevel', label: 'Jenjang sekolah (opsional)', options: [
+    { value: 'SD', label: 'SD' },
+    { value: 'SMP', label: 'SMP' },
+    { value: 'SMA', label: 'SMA' },
+    { value: 'SMK', label: 'SMK' },
+    { value: 'Lainnya', label: 'Lainnya (alumni / gap year / dll)' },
+  ] },
   { name: 'nis', label: 'NIS bimbel (opsional)', placeholder: 'GFS262712-...' },
   { name: 'majorChoice1', label: 'Pilihan jurusan 1 (opsional)', placeholder: 'Teknologi Pangan (Universitas ...)' },
   { name: 'majorChoice2', label: 'Pilihan jurusan 2 (opsional)', placeholder: 'Gizi (Universitas ...)' },
@@ -53,6 +61,14 @@ const EDIT_FIELDS: Phase1aField[] = [
   { name: 'dateOfBirth', label: 'Tanggal lahir', type: 'date' },
   { name: 'address', label: 'Alamat', placeholder: 'Jl. ...' },
   { name: 'schoolOrigin', label: 'Asal sekolah', placeholder: 'SMPN 1 ...' },
+  { name: 'schoolGrade', label: 'Kelas di sekolah', placeholder: 'mis. 9' },
+  { name: 'schoolLevel', label: 'Jenjang sekolah', options: [
+    { value: 'SD', label: 'SD' },
+    { value: 'SMP', label: 'SMP' },
+    { value: 'SMA', label: 'SMA' },
+    { value: 'SMK', label: 'SMK' },
+    { value: 'Lainnya', label: 'Lainnya (alumni / gap year / dll)' },
+  ] },
   { name: 'nis', label: 'NIS bimbel', placeholder: 'GFS262712-...' },
   { name: 'majorChoice1', label: 'Pilihan jurusan 1', placeholder: 'Teknologi Pangan (Universitas ...)' },
   { name: 'majorChoice2', label: 'Pilihan jurusan 2', placeholder: 'Gizi (Universitas ...)' },
@@ -60,6 +76,15 @@ const EDIT_FIELDS: Phase1aField[] = [
   { name: 'isActive', label: 'Status akun', options: [ { value: 'true', label: 'Aktif' }, { value: 'false', label: 'Nonaktif' } ] },
   { name: 'isExternal', label: 'Asal daftar', options: [ { value: 'true', label: 'Daftar mandiri / orang luar' }, { value: 'false', label: 'Siswa GFS' } ] },
 ];
+
+/** Baris info sekolah: "Sma Kartika · Kelas 9 · SMP" — bagian kosong dihilangkan. */
+function schoolInfoLine(student: StudentItem): string {
+  const parts: string[] = [];
+  if (student.schoolOrigin) parts.push(student.schoolOrigin);
+  if (student.schoolGrade) parts.push(`Kelas ${student.schoolGrade}`);
+  if (student.schoolLevel) parts.push(student.schoolLevel);
+  return parts.join(' · ');
+}
 
 /** Kelas (kelompok) yang diikuti siswa — maks 3 badge, sisanya "+N". */
 function KelasCell({ student, td }: { student: StudentItem; td: string }) {
@@ -190,6 +215,8 @@ export function StudentsManager({ canManage, basePath }: { canManage: boolean; b
           gender: form.gender || undefined,
           address: form.address || undefined,
           schoolOrigin: form.schoolOrigin || undefined,
+          schoolGrade: form.schoolGrade || undefined,
+          schoolLevel: form.schoolLevel || undefined,
           nis: form.nis || undefined,
           majorChoice1: form.majorChoice1 || undefined,
           majorChoice2: form.majorChoice2 || undefined,
@@ -221,6 +248,8 @@ export function StudentsManager({ canManage, basePath }: { canManage: boolean; b
           // undefined berarti "jangan ubah" sehingga nilai lama tidak bisa dihapus.
           address: editForm.address || null,
           schoolOrigin: editForm.schoolOrigin || null,
+          schoolGrade: editForm.schoolGrade || null,
+          schoolLevel: editForm.schoolLevel || null,
           nis: editForm.nis || null,
           majorChoice1: editForm.majorChoice1 || null,
           majorChoice2: editForm.majorChoice2 || null,
@@ -439,9 +468,9 @@ export function StudentsManager({ canManage, basePath }: { canManage: boolean; b
                     <Badge variant={student.isExternal ? 'warning' : 'secondary'}>
                       {student.isExternal ? 'Daftar sendiri' : 'Siswa GFS'}
                     </Badge>
-                    {student.schoolOrigin ? (
-                      <span className="block max-w-40 truncate text-xs text-muted-foreground" title={student.schoolOrigin}>
-                        {student.schoolOrigin}
+                    {schoolInfoLine(student) ? (
+                      <span className="block max-w-40 truncate text-xs text-muted-foreground" title={schoolInfoLine(student)}>
+                        {schoolInfoLine(student)}
                       </span>
                     ) : null}
                   </td>
@@ -471,6 +500,8 @@ export function StudentsManager({ canManage, basePath }: { canManage: boolean; b
                               gender: student.gender ?? '',
                               address: student.address ?? '',
                               schoolOrigin: student.schoolOrigin ?? '',
+                              schoolGrade: student.schoolGrade ?? '',
+                              schoolLevel: student.schoolLevel ?? '',
                               nis: student.nis ?? '',
                               majorChoice1: student.majorChoice1 ?? '',
                               majorChoice2: student.majorChoice2 ?? '',
