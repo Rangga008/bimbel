@@ -82,6 +82,20 @@ export class ExamProctoringService {
             },
           },
         },
+        // Jawaban yang benar-benar terisi — baris kosong (siswa membuka soal
+        // lalu mengosongkan lagi) tidak dihitung supaya angka x/y jujur.
+        _count: {
+          select: {
+            answers: {
+              where: {
+                OR: [
+                  { selectedOptionIds: { isEmpty: false } },
+                  { textAnswer: { not: null } },
+                ],
+              },
+            },
+          },
+        },
       },
       orderBy: { startedAt: 'asc' },
     });
@@ -132,6 +146,7 @@ export class ExamProctoringService {
             score: a.score,
             maxScore: a.maxScore,
             violationCount: a.violationCount,
+            answeredCount: a._count.answers,
             startedAt: a.startedAt,
             submittedAt: a.submittedAt,
             lateByMs: a.lateByMs,

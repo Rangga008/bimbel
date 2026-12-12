@@ -14,6 +14,7 @@ import {
   PencilLine,
   RotateCcw,
   Search,
+  SendHorizontal,
   ShieldAlert,
   Unlock,
   UserRound,
@@ -55,6 +56,7 @@ interface OverviewAttempt {
   score: number;
   maxScore: number;
   violationCount: number;
+  answeredCount?: number;
   startedAt: string;
   submittedAt: string | null;
   lateByMs: number | null;
@@ -121,17 +123,21 @@ function ParticipantRow({
   groupName,
   canUnlock,
   canReset,
+  totalQuestions,
   onUnlock,
   onReset,
   onGrade,
+  onForceSubmit,
 }: {
   p: Participant;
   groupName: string;
   canUnlock: boolean;
   canReset: boolean;
+  totalQuestions: number;
   onUnlock: (p: Participant) => void;
   onReset: (p: Participant) => void;
   onGrade: (p: Participant) => void;
+  onForceSubmit: (p: Participant) => void;
 }) {
   const a = p.attempt;
   return (
@@ -167,8 +173,16 @@ function ParticipantRow({
             {a.lateByMs ? ' · telat' : ''}
           </span>
         )}
-        {a?.status === 'IN_PROGRESS' && (
+        {(a?.status === 'IN_PROGRESS' || a?.status === 'LOCKED') && (
           <span className="tabular-nums">
+            {typeof a.answeredCount === 'number' && totalQuestions > 0 ? (
+              <span
+                className="mr-1.5 inline-block rounded bg-primary/10 px-1.5 py-0.5 font-medium text-primary"
+                title={`Jawaban terisi ${a.answeredCount} dari ${totalQuestions} soal`}
+              >
+                {a.answeredCount}/{totalQuestions}
+              </span>
+            ) : null}
             mulai {new Date(a.startedAt).toLocaleTimeString('id-ID')}
           </span>
         )}
@@ -178,6 +192,16 @@ function ParticipantRow({
           {canUnlock && a?.status === 'LOCKED' && (
             <Button size="sm" variant="outline" onClick={() => onUnlock(p)}>
               <Unlock /> Unlock
+            </Button>
+          )}
+          {canReset && a && (a.status === 'IN_PROGRESS' || a.status === 'LOCKED') && (
+            <Button
+              size="sm"
+              variant="outline"
+              title="Kumpulkan sekarang — jawaban apa adanya dinilai"
+              onClick={() => onForceSubmit(p)}
+            >
+              <SendHorizontal /> Kumpulkan
             </Button>
           )}
           {canReset && a && a.status !== 'IN_PROGRESS' && (
@@ -238,6 +262,7 @@ export function ExamProctoringPage({
 
   const [unlockTarget, setUnlockTarget] = useState<Participant | null>(null);
   const [resetTarget, setResetTarget] = useState<Participant | null>(null);
+  const [submitTarget, setSubmitTarget] = useState<Participant | null>(null);
   const [gradeTarget, setGradeTarget] = useState<Participant | null>(null);
   const [reason, setReason] = useState('');
 
@@ -275,6 +300,18 @@ export function ExamProctoringPage({
       setResetTarget(null);
     },
     onError: (e) => toast.error(err(e, 'Gagal menghapus sesi.')),
+  });
+
+  const submitM = useMutation({
+    mutationFn: () =>
+      apiFetch(`/exam-attempts/${submitTarget!.attempt!.id}/force-submit`, { method: 'POST' }),
+    onSuccess: () => {
+      toast.success(`Attempt ${submitTarget!.name} dikumpulkan — jawaban apa adanya dinilai.`);
+      qc.invalidateQueries({ queryKey: ['exam-proctoring-overview', examId] });
+      qc.invalidateQueries({ queryKey: ['exams'] });
+      setSubmitTarget(null);
+    },
+    onError: (e) => toast.error(err(e, 'Gagal mengumpulkan attempt.')),
   });
 
   if (overviewQ.isLoading) {
@@ -521,9 +558,11 @@ export function ExamProctoringPage({
                   groupName={r.groupName}
                   canUnlock={canUnlock}
                   canReset={canReset}
+                  totalQuestions={exam.totalQuestions}
                   onUnlock={setUnlockTarget}
                   onReset={setResetTarget}
                   onGrade={setGradeTarget}
+                  onForceSubmit={setSubmitTarget}
                 />
               ))}
             </tbody>
@@ -569,6 +608,34 @@ export function ExamProctoringPage({
               onClick={() => unlockM.mutate()}
             >
               {unlockM.isPending ? 'Memproses...' : 'Unlock'}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog
+        open={!!submitTarget}
+        onOpenChange={(open) => {
+          if (!open) setSubmitTarget(null);
+        }}
+      >
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle>Kumpulkan attempt sekarang?</DialogTitle>
+            <DialogDescription>
+              {submitTarget &&
+                `Attempt ${submitTarget.name} untuk ujian "${exam.title}" akan dikumpulkan sekarang — jawaban yang sudah terisi dinilai apa adanya dan siswa tidak bisa melanjutkan. Gunakan untuk siswa yang pulang tanpa mengumpulkan atau perangkatnya bermasalah.`}
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setSubmitTarget(null)}>
+              Batal
+            </Button>
+            <Button
+              disabled={submitM.isPending}
+              onClick={() => submitM.mutate()}
+            >
+              {submitM.isPending ? 'Mengumpulkan...' : 'Ya, kumpulkan'}
             </Button>
           </DialogFooter>
         </DialogContent>

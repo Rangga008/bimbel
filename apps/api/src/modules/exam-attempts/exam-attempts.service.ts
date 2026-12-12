@@ -8,6 +8,7 @@ import { PrismaService } from '../../common/prisma/prisma.service';
 import { matchAnswerKey } from '../../common/answer-match';
 import { ensureStudentProfile } from '../../common/utils/student-profile';
 import { AuditService } from '../../common/audit/audit.service';
+import { TutorScopeService } from '../../common/tutor-scope/tutor-scope.service';
 import { PhoneVerificationService } from '../../common/phone-verification/phone-verification.service';
 import { ExamsService } from '../exams/exams.service';
 import { PointTransactionsService } from '../point-transactions/point-transactions.service';
@@ -30,6 +31,7 @@ export class ExamAttemptsService {
     private readonly queue: QueueService,
     private readonly audit: AuditService,
     private readonly phoneVerification: PhoneVerificationService,
+    private readonly tutorScope: TutorScopeService,
   ) {}
 
   async requireStudent(userId: string) {
@@ -1070,6 +1072,69 @@ export class ExamAttemptsService {
    * Dipakai halaman proctor untuk melihat & memutuskan unlock — permission
    * `exam_proctor.unlock` bersifat global, bukan dibatasi relasi tutor-siswa.
    */
+  /**
+   * Siapa yang sedang mengerjakan ujian sekarang (IN_PROGRESS), lintas semua
+   * ujian — untuk dialog "siswa sedang mengerjakan" di dashboard. Tutor
+   * dibatasi ujian dalam scope mengampunya (program/jenjang kelompoknya atau
+   * yang dia buat sendiri); peran lain melihat semua. Diurut dari yang
+   * paling lama mulai — mereka yang seharusnya paling dekat selesai.
+   */
+  async getLiveAttempts(actor: AuthenticatedUser) {
+    const scope = await this.tutorScope.for(actor);
+    const rows = await this.prisma.examAttempt.findMany({
+      where: {
+        status: 'IN_PROGRESS',
+        ...(scope
+          ? {
+              exam: {
+                OR: [
+                  { programId: { in: scope.programIds } },
+                  { levelId: { in: scope.levelIds } },
+                  { createdBy: actor.id },
+                ],
+              },
+            }
+          : {}),
+      },
+      select: {
+        id: true,
+        startedAt: true,
+        violationCount: true,
+        exam: {
+          select: {
+            id: true,
+            title: true,
+            scheduledEndAt: true,
+          },
+        },
+        student: {
+          select: {
+            id: true,
+            user: { select: { name: true } },
+            groupMembers: {
+              where: { group: { isActive: true } },
+              select: { group: { select: { name: true } } },
+              take: 2,
+            },
+          },
+        },
+      },
+      orderBy: { startedAt: 'asc' },
+      take: 100,
+    });
+    return rows.map((r) => ({
+      attemptId: r.id,
+      startedAt: r.startedAt,
+      violationCount: r.violationCount,
+      studentId: r.student.id,
+      studentName: r.student.user.name,
+      groupNames: r.student.groupMembers.map((m) => m.group.name),
+      examId: r.exam.id,
+      examTitle: r.exam.title,
+      scheduledEndAt: r.exam.scheduledEndAt,
+    }));
+  }
+
   async getLockedAttempts() {
     return this.prisma.examAttempt.findMany({
       where: { status: 'LOCKED' },
@@ -1167,6 +1232,38 @@ export class ExamAttemptsService {
       examId: attempt.examId,
       studentName: attempt.student.user?.name ?? null,
       status: attempt.status,
+    };
+  }
+
+  /**
+   * Kumpulkan paksa attempt siswa oleh pengawas/admin — untuk kasus siswa
+   * pulang tanpa mengumpulkan, perangkat mati, atau attempt menggantung.
+   * Jawaban apa adanya ikut dinilai lewat pipeline autoSubmit yang sama
+   * dengan auto-submit waktu habis (idempotent, race-safe, +poin).
+   * Attempt LOCKED juga boleh — pengawas memutuskan cukup, alih-alih unlock.
+   */
+  async forceSubmitAttempt(attemptId: string, actor?: AuthenticatedUser) {
+    const attempt = await this.prisma.examAttempt.findUnique({
+      where: { id: attemptId },
+      include: { student: { select: { user: { select: { name: true } } } } },
+    });
+    if (!attempt) throw new NotFoundException('Attempt tidak ditemukan.');
+    await this.assertExamScope(actor, attempt.examId);
+    if (!['IN_PROGRESS', 'LOCKED'].includes(attempt.status)) {
+      throw new BadRequestException('Attempt ini sudah dikumpulkan.');
+    }
+    await this.autoSubmit(attemptId);
+    const after = await this.prisma.examAttempt.findUnique({
+      where: { id: attemptId },
+      select: { status: true, score: true, maxScore: true, submittedAt: true },
+    });
+    return {
+      success: after?.status === 'SUBMITTED',
+      examId: attempt.examId,
+      studentName: attempt.student.user?.name ?? null,
+      previousStatus: attempt.status,
+      score: after?.score ?? null,
+      maxScore: after?.maxScore ?? null,
     };
   }
 

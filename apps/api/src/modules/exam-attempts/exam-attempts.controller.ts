@@ -47,6 +47,13 @@ export class ExamAttemptsController {
     return this.attempts.getLockedAttempts();
   }
 
+  /** Siapa yang sedang mengerjakan ujian sekarang — dialog dashboard. */
+  @Get('exam-attempts/live')
+  @RequirePermissions(PERMISSION_CODES.EXAM_VIEW)
+  getLiveAttempts(@CurrentUser() actor: AuthenticatedUser) {
+    return this.attempts.getLiveAttempts(actor);
+  }
+
   @Get('exam-attempts/:id')
   @RequirePermissions(PERMISSION_CODES.EXAM_ATTEMPT)
   getDetail(@CurrentUser() user: AuthenticatedUser, @Param('id') id: string) {
@@ -170,6 +177,30 @@ export class ExamAttemptsController {
    * Reset sesi pengerjaan siswa — hapus attempt (jawaban + progres subtes
    * ikut terhapus) sehingga siswa bisa mengulang ujian dari awal.
    */
+  /**
+   * Kumpulkan paksa attempt siswa — jawaban apa adanya dinilai. Untuk siswa
+   * yang pulang tanpa mengumpulkan / attempt menggantung.
+   */
+  @Post('exam-attempts/:id/force-submit')
+  @RequirePermissions(PERMISSION_CODES.EXAM_MANAGE)
+  async forceSubmitAttempt(
+    @Param('id') id: string,
+    @CurrentUser() actor: AuthenticatedUser,
+    @Req() req: Request,
+  ) {
+    const result = await this.attempts.forceSubmitAttempt(id, actor);
+    await this.audit.log({
+      actorId: actor.id,
+      action: 'EXAM_ATTEMPT_FORCE_SUBMIT',
+      entity: 'ExamAttempt',
+      entityId: id,
+      newData: result,
+      ipAddress: req.ip,
+      userAgent: req.headers['user-agent'],
+    });
+    return result;
+  }
+
   @Delete('exam-attempts/:id')
   @RequirePermissions(PERMISSION_CODES.EXAM_MANAGE)
   async resetAttempt(

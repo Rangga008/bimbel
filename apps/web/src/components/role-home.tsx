@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import {
 	ArrowDownToLine,
@@ -41,6 +42,7 @@ import { fmtDateTime } from "@/lib/phase1c-types";
 import type { ExamBriefHome, HomeData } from "@/lib/home-types";
 import { rupiah } from "@/components/phase2a/invoices-manager";
 import { SiswaPodium } from "@/components/phase4b/siswa-podium";
+import { LiveAttemptsDialog } from "@/components/shared/live-attempts-dialog";
 
 const COUNT_META: Record<string, { label: string; icon: LucideIcon }> = {
 	students: { label: "Siswa", icon: GraduationCap },
@@ -185,8 +187,13 @@ export function RoleHome({
 	const { data, isLoading, isError } = useQuery({
 		queryKey: ["dashboard", apiPath],
 		queryFn: () => apiFetch<HomeData>(apiPath),
+		// Dashboard memuat angka live (siswa mengerjakan, attempt terkunci)
+		// yang cepat berubah — muat ulang berkala supaya badge tidak membeku
+		// selama tab dibuka (refetchOnWindowFocus global dimatikan).
+		refetchInterval: 60000,
 	});
 	const authUser = useAuthStore((s) => s.user);
+	const [liveOpen, setLiveOpen] = useState(false);
 
 	const todaySessions = data?.todaySessions ?? [];
 	const upcomingSessions = data?.upcomingSessions ?? [];
@@ -293,10 +300,17 @@ export function RoleHome({
 						(data.waOutbox?.pending ?? 0) > 0) && (
 						<div className="flex flex-wrap gap-2">
 							{(data.liveAttempts ?? 0) > 0 ? (
-								<Badge variant="warning" className="gap-1.5 py-1">
-									<FileCheck2 className="size-3.5" />
-									{data.liveAttempts} siswa sedang mengerjakan ujian
-								</Badge>
+								<button
+									type="button"
+									onClick={() => setLiveOpen(true)}
+									title="Lihat siapa yang sedang mengerjakan"
+									className="rounded-full transition-transform hover:scale-[1.03] focus-visible:outline-2 focus-visible:outline-primary"
+								>
+									<Badge variant="warning" className="cursor-pointer gap-1.5 py-1">
+										<FileCheck2 className="size-3.5" />
+										{data.liveAttempts} siswa sedang mengerjakan ujian
+									</Badge>
+								</button>
 							) : null}
 							{(data.lockedAttempts ?? 0) > 0 ? (
 								<Badge variant="destructive" className="gap-1.5 py-1">
@@ -318,6 +332,12 @@ export function RoleHome({
 							) : null}
 						</div>
 					)}
+
+					<LiveAttemptsDialog
+						open={liveOpen}
+						onOpenChange={setLiveOpen}
+						role={role}
+					/>
 
 					{/* KPI aktivitas belajar — siswa. */}
 					{data.role === "SISWA" &&
