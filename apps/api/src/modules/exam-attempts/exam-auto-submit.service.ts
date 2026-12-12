@@ -72,9 +72,11 @@ export class ExamAutoSubmitService implements OnModuleInit, OnModuleDestroy {
         where: {
           status: { in: ['IN_PROGRESS', 'LOCKED'] },
           exam: {
-            scheduledEndAt: {
-              lt: now,
-            },
+            // Tutup attempt yang lewat waktu ATAU yang ujiannya sudah diakhiri
+            // manual (ENDED) — tanpa cabang ENDED, attempt yang lolos dari loop
+            // endExam (crash di tengah) menggantung selamanya karena jadwal
+            // ujian early-end belum lewat.
+            OR: [{ scheduledEndAt: { lt: now } }, { status: 'ENDED' }],
           },
         },
         include: {

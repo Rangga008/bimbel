@@ -202,7 +202,11 @@ export function ExamTaker({ attemptId }: ExamTakerProps) {
     refetchInterval: (query) => {
       const st = query.state.data?.status;
       if (st === 'LOCKED') return 15000;
-      if (st === 'IN_PROGRESS' && timeUp) return 4000;
+      // Selalu polling selama mengerjakan — satu-satunya cara client tahu
+      // pengawas menekan "Akhiri Ujian" lebih awal (server menutup attempt
+      // via self-heal pada poll pertama; tanpa ini siswa terus "mengerjakan"
+      // padahal jawabannya sudah ditolak server).
+      if (st === 'IN_PROGRESS') return timeUp ? 4000 : 15000;
       return false;
     },
   });
@@ -362,6 +366,10 @@ export function ExamTaker({ attemptId }: ExamTakerProps) {
       setSaveState('error');
       const attempts = (retryCounts.current[questionId] ?? 0) + 1;
       retryCounts.current[questionId] = attempts;
+      // Penolakan bisa berarti terminal (ujian diakhiri pengawas / attempt
+      // sudah di-auto-submit server) — segarkan status attempt segera supaya
+      // UI berhenti menawarkan isian alih-alih menunggu poll berkala.
+      if (attempts === 1) void attemptQ.refetch();
       if (attempts <= 5) {
         const backoffMs = Math.min(1000 * 2 ** attempts, 15000);
         setTimeout(() => persistAnswer(questionId, answer), backoffMs);

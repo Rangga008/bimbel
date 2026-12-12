@@ -394,6 +394,197 @@ export class PeopleService {
   }
 
   /**
+   * Gabungkan dua profil siswa kembar menjadi satu — kasus umum: siswa lupa
+   * password lalu membuat akun baru, sehingga riwayat ujiannya tersebar di
+   * dua profil. SEMUA jejak akademik/finance milik source dipindah ke target,
+   * profil target yang masih kosong diisi dari source, lalu profil + akun
+   * login source dihapus permanen. Login yang bertahan = akun milik TARGET.
+   *
+   * Benturan unik (keduanya punya baris untuk entitas yang sama):
+   * - attempt ujian yang sama: yang bertahan = status SUBMITTED / skor lebih
+   *   tinggi; attempt yang kalah dihapus dan dilaporkan di response.
+   * - roster/absensi/keanggotaan/partisipasi yang sama: baris target menang,
+   *   baris source yang bentrok dibuang (ganda memang tidak bermakna).
+   */
+  async mergeStudents(targetId: string, sourceId: string) {
+    if (targetId === sourceId) {
+      throw new BadRequestException('Pilih dua siswa yang berbeda.');
+    }
+    const roleInclude = {
+      user: {
+        select: {
+          id: true,
+          name: true,
+          email: true,
+          userRoles: { select: { role: { select: { name: true } } } },
+        },
+      },
+    } as const;
+    const [target, source] = await Promise.all([
+      this.prisma.student.findUnique({ where: { id: targetId }, include: roleInclude }),
+      this.prisma.student.findUnique({ where: { id: sourceId }, include: roleInclude }),
+    ]);
+    if (!target) throw new NotFoundException('Siswa tujuan tidak ditemukan.');
+    if (!source) throw new NotFoundException('Siswa yang digabungkan tidak ditemukan.');
+    const extraRoles = source.user.userRoles.filter((ur) => ur.role.name !== ROLE_NAMES.SISWA);
+    if (extraRoles.length) {
+      throw new BadRequestException(
+        'Akun yang digabungkan juga punya peran lain (selain siswa) — tidak bisa digabung otomatis.',
+      );
+    }
+
+    return this.prisma.$transaction(async (tx) => {
+      const moved: Record<string, number> = {};
+      const droppedExamAttempts: Array<{ examTitle: string; keptFrom: string }> = [];
+
+      // 1. Attempt ujian — bentrok per examId diselesaikan dulu.
+      const [srcAttempts, tgtAttempts] = await Promise.all([
+        tx.examAttempt.findMany({
+          where: { studentId: sourceId },
+          select: {
+            id: true,
+            examId: true,
+            status: true,
+            score: true,
+            exam: { select: { title: true } },
+          },
+        }),
+        tx.examAttempt.findMany({
+          where: { studentId: targetId },
+          select: { id: true, examId: true, status: true, score: true },
+        }),
+      ]);
+      const tgtByExam = new Map(tgtAttempts.map((a) => [a.examId, a]));
+      const movableAttemptIds: string[] = [];
+      const rank = (a: { status: string }) =>
+        a.status === 'SUBMITTED' ? 2 : a.status === 'IN_PROGRESS' ? 1 : 0;
+      for (const sa of srcAttempts) {
+        const ta = tgtByExam.get(sa.examId);
+        if (!ta) {
+          movableAttemptIds.push(sa.id);
+          continue;
+        }
+        // Bentrok — hanya satu attempt per ujian yang boleh bertahan.
+        const sourceWins =
+          rank(sa) > rank(ta) ||
+          (rank(sa) === rank(ta) && (sa.score ?? -1) > (ta.score ?? -1));
+        const loserId = sourceWins ? ta.id : sa.id;
+        await tx.examAttempt.delete({ where: { id: loserId } });
+        droppedExamAttempts.push({
+          examTitle: sa.exam.title,
+          keptFrom: sourceWins ? 'akun yang digabungkan' : 'akun yang dipertahankan',
+        });
+        if (sourceWins) movableAttemptIds.push(sa.id);
+      }
+      if (movableAttemptIds.length) {
+        const r = await tx.examAttempt.updateMany({
+          where: { id: { in: movableAttemptIds } },
+          data: { studentId: targetId },
+        });
+        moved.examAttempts = r.count;
+      }
+
+      // 2. Tabel berkunci unik per entitas — baris source yang bentrok dengan
+      //    target dibuang, sisanya dipindah. Delegate diakses dinamis supaya
+      //    satu loop melayani semua tabel berpola sama.
+      const dedupeTables: Array<{ table: string; keyFields: string[]; label: string }> = [
+        { table: 'attendance', keyFields: ['sessionId'], label: 'attendances' },
+        { table: 'sessionStudent', keyFields: ['sessionId'], label: 'sessionStudents' },
+        { table: 'sessionStudentOverride', keyFields: ['sessionId'], label: 'sessionOverrides' },
+        { table: 'groupMember', keyFields: ['groupId'], label: 'groupMembers' },
+        { table: 'parentStudent', keyFields: ['parentId'], label: 'parentStudents' },
+        { table: 'feedbackEntry', keyFields: ['groupId', 'subjectId', 'weekStart'], label: 'feedbackEntries' },
+      ];
+      for (const spec of dedupeTables) {
+        const delegate = (tx as unknown as Record<string, any>)[spec.table];
+        const srcRows = await delegate.findMany({ where: { studentId: sourceId } });
+        if (!srcRows.length) continue;
+        const tgtRows = await delegate.findMany({ where: { studentId: targetId } });
+        const keyOf = (row: Record<string, unknown>) =>
+          spec.keyFields.map((f) => String(row[f])).join('|');
+        const tgtKeys = new Set(tgtRows.map(keyOf));
+        let count = 0;
+        for (const row of srcRows) {
+          if (tgtKeys.has(keyOf(row))) {
+            await delegate.delete({ where: { id: row.id } });
+          } else {
+            await delegate.update({ where: { id: row.id }, data: { studentId: targetId } });
+            count++;
+          }
+        }
+        if (count) moved[spec.label] = count;
+      }
+
+      // 2b. Partisipasi ujian (kode akses) — PK komposit tanpa id, jadi polanya
+      //     beda: buang yang bentrok lalu buat ulang sebagai milik target.
+      const [srcParts, tgtParts] = await Promise.all([
+        tx.examParticipant.findMany({ where: { studentId: sourceId } }),
+        tx.examParticipant.findMany({ where: { studentId: targetId } }),
+      ]);
+      if (srcParts.length) {
+        const tgtExamIds = new Set(tgtParts.map((p) => p.examId));
+        const toCreate = srcParts
+          .filter((p) => !tgtExamIds.has(p.examId))
+          .map((p) => ({ examId: p.examId, studentId: targetId, createdAt: p.createdAt }));
+        await tx.examParticipant.deleteMany({ where: { studentId: sourceId } });
+        if (toCreate.length) {
+          await tx.examParticipant.createMany({ data: toCreate });
+          moved.examParticipants = toCreate.length;
+        }
+      }
+
+      // 3. Tabel bebas bentrok — langsung pindahkan semua.
+      const freeTables: Array<{ table: string; label: string }> = [
+        { table: 'latsolAttempt', label: 'latsolAttempts' },
+        { table: 'invoice', label: 'invoices' },
+        { table: 'enrollment', label: 'enrollments' },
+        { table: 'pointTransaction', label: 'pointTransactions' },
+        { table: 'parentStatement', label: 'statements' },
+      ];
+      for (const spec of freeTables) {
+        const delegate = (tx as unknown as Record<string, any>)[spec.table];
+        const r = await delegate.updateMany({
+          where: { studentId: sourceId },
+          data: { studentId: targetId },
+        });
+        if (r.count) moved[spec.label] = r.count;
+      }
+
+      // 4. Profil target yang masih kosong diisi dari source.
+      const fillable = [
+        'dateOfBirth', 'address', 'schoolOrigin', 'schoolGrade', 'schoolLevel',
+        'nis', 'majorChoice1', 'majorChoice2', 'gender',
+      ] as const;
+      const fill: Record<string, unknown> = {};
+      for (const f of fillable) {
+        const tVal = (target as unknown as Record<string, unknown>)[f];
+        const sVal = (source as unknown as Record<string, unknown>)[f];
+        if ((tVal === null || tVal === undefined) && sVal !== null && sVal !== undefined) {
+          fill[f] = sVal;
+        }
+      }
+      if (Object.keys(fill).length) {
+        await tx.student.update({ where: { id: targetId }, data: fill });
+      }
+
+      // 5. Hapus profil + akun login source — jejaknya sudah pindah semua,
+      //    sisanya hanya baris kosong. Relasi restrict (invoice/enrollment/
+      //    statement) sudah dipindah di langkah 3 jadi tidak menghalangi.
+      await tx.student.delete({ where: { id: sourceId } });
+      await tx.user.delete({ where: { id: source.user.id } });
+
+      return {
+        merged: true,
+        targetId,
+        removedStudentId: sourceId,
+        removedAccount: { name: source.user.name, email: source.user.email },
+        moved,
+        droppedExamAttempts,
+      };
+    }, { timeout: 30000 });
+  }
+
+  /**
    * Log aktivitas siswa untuk halaman detail admin — gabungan absensi,
    * attempt ujian, dan attempt latsol diurut terbaru.
    */

@@ -5,7 +5,7 @@ import { useRouter } from 'next/navigation';
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
-import { ArrowLeft, BadgePercent, ClipboardCheck, RotateCcw, GraduationCap, Layers, Link2, MapPin, Pencil, Plus, School, Trash2, Users, Wallet } from 'lucide-react';
+import { ArrowLeft, BadgePercent, ClipboardCheck, Combine, RotateCcw, GraduationCap, Layers, Link2, MapPin, Pencil, Plus, School, Trash2, Users, Wallet } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
@@ -164,6 +164,9 @@ export function StudentDetailPage({ studentId, basePath, canManage }: { studentI
   const [linkOpen, setLinkOpen] = useState(false);
   const [linkSearch, setLinkSearch] = useState('');
   const [linkUserId, setLinkUserId] = useState('');
+  const [mergeOpen, setMergeOpen] = useState(false);
+  const [mergeSearch, setMergeSearch] = useState('');
+  const [mergeSourceId, setMergeSourceId] = useState('');
   const [payTarget, setPayTarget] = useState<{ id: string; number: string; remaining: number; paid: number } | null>(null);
   const [payMode, setPayMode] = useState<'lunas' | 'sebagian' | 'total'>('lunas');
   const [payAmount, setPayAmount] = useState('');
@@ -533,6 +536,39 @@ export function StudentDetailPage({ studentId, basePath, canManage }: { studentI
     },
   });
 
+  // "Gabungkan Akun" — siswa kembar (mis. lupa password lalu bikin akun baru):
+  // seluruh riwayat akun yang dipilih pindah ke siswa ini, akun itu dihapus.
+  const mergeCandidatesQ = useQuery({
+    queryKey: ['student-merge-candidates', mergeSearch],
+    queryFn: () =>
+      apiFetch<Array<{ id: string; user: { name: string; email: string; phone: string | null } }>>(
+        `/students?search=${encodeURIComponent(mergeSearch.trim())}`,
+      ),
+    enabled: mergeOpen && mergeSearch.trim().length >= 2,
+  });
+  const mergeM = useMutation({
+    mutationFn: () =>
+      apiFetch<{ moved: Record<string, number>; droppedExamAttempts: Array<{ examTitle: string; keptFrom: string }> }>(
+        `/students/${studentId}/merge`,
+        { method: 'POST', body: { sourceStudentId: mergeSourceId } },
+      ),
+    onSuccess: (result) => {
+      const total = Object.values(result.moved ?? {}).reduce((a, b) => a + b, 0);
+      toast.success(
+        `Penggabungan selesai — ${total} jejak data berpindah ke siswa ini.` +
+          (result.droppedExamAttempts?.length
+            ? ` ${result.droppedExamAttempts.length} attempt ujian ganda diselesaikan.`
+            : ''),
+      );
+      setMergeOpen(false);
+      setMergeSearch('');
+      setMergeSourceId('');
+      qc.invalidateQueries({ queryKey: ['students'] });
+      qc.invalidateQueries({ queryKey: ['student-activity'] });
+    },
+    onError: (e) => toast.error(err(e, 'Gagal menggabungkan akun.')),
+  });
+
   function openEdit() {
     if (!s) return;
     setEditForm({
@@ -621,6 +657,9 @@ export function StudentDetailPage({ studentId, basePath, canManage }: { studentI
                   </Button>
                   <Button variant="outline" size="sm" onClick={() => setLinkOpen(true)} title="Hubungkan data siswa ini ke akun login lain (misal akun yang dibuat sendiri oleh siswa)">
                     <Link2 className="size-3.5" /> Hubungkan Akun
+                  </Button>
+                  <Button variant="outline" size="sm" onClick={() => setMergeOpen(true)} title="Gabungkan siswa kembar — seluruh riwayat akun yang dipilih pindah ke siswa ini, akun itu dihapus">
+                    <Combine className="size-3.5" /> Gabungkan Akun
                   </Button>
                   <Button variant="ghost" size="sm" className="text-destructive" onClick={() => setDeleteOpen(true)}>
                     <Trash2 className="size-3.5" /> Hapus
@@ -1549,6 +1588,79 @@ export function StudentDetailPage({ studentId, basePath, canManage }: { studentI
             <Button variant="ghost" onClick={() => setLinkOpen(false)}>Batal</Button>
             <Button disabled={!linkUserId || linkM.isPending} onClick={() => linkM.mutate()}>
               {linkM.isPending ? 'Menghubungkan…' : 'Hubungkan'}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={mergeOpen} onOpenChange={(o) => { setMergeOpen(o); if (!o) { setMergeSearch(''); setMergeSourceId(''); } }}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Gabungkan Akun Kembar</DialogTitle>
+            <DialogDescription>
+              Untuk siswa yang terdaftar dua kali — misal lupa kata sandi lalu membuat akun
+              baru. <strong>{s?.user.name ?? 'Siswa ini'}</strong> akan menampung SELURUH riwayat
+              (ujian, latsol, absensi, tagihan, pendaftaran) dari siswa kembar yang dipilih;
+              profil &amp; akun login siswa kembar itu kemudian <strong>dihapus permanen</strong>.
+              Login yang bertahan adalah akun milik {s?.user.name ?? 'siswa ini'} ({s?.user.email}).
+            </DialogDescription>
+          </DialogHeader>
+          <div className="flex flex-col gap-3">
+            <div className="flex flex-col gap-1.5">
+              <Label htmlFor="merge-search">Cari siswa kembar yang akan digabungkan</Label>
+              <Input
+                id="merge-search"
+                placeholder="Ketik minimal 2 huruf nama/email…"
+                value={mergeSearch}
+                onChange={(e) => { setMergeSearch(e.target.value); setMergeSourceId(''); }}
+                autoFocus
+              />
+            </div>
+            {mergeCandidatesQ.isLoading ? <Skeleton className="h-20 w-full" /> : null}
+            {mergeSearch.trim().length >= 2 && !mergeCandidatesQ.isLoading &&
+              (mergeCandidatesQ.data ?? []).filter((c) => c.id !== studentId).length === 0 ? (
+              <p className="rounded-md border border-dashed px-3 py-3 text-center text-xs text-muted-foreground">
+                Tidak ada siswa lain yang cocok.
+              </p>
+            ) : null}
+            {(mergeCandidatesQ.data ?? []).filter((c) => c.id !== studentId).length > 0 ? (
+              <ul className="max-h-56 divide-y overflow-y-auto rounded-md border">
+                {(mergeCandidatesQ.data ?? []).filter((c) => c.id !== studentId).map((c) => (
+                  <li key={c.id}>
+                    <label className={`flex cursor-pointer items-center gap-3 px-3 py-2 text-sm transition-colors hover:bg-muted/60 ${mergeSourceId === c.id ? 'bg-destructive/5' : ''}`}>
+                      <input
+                        type="radio"
+                        name="merge-source"
+                        className="size-4 accent-destructive"
+                        checked={mergeSourceId === c.id}
+                        onChange={() => setMergeSourceId(c.id)}
+                      />
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate font-medium">{c.user?.name}</span>
+                        <span className="block truncate text-xs text-muted-foreground">
+                          {c.user?.email}{c.user?.phone ? ` · ${c.user.phone}` : ''}
+                        </span>
+                      </span>
+                    </label>
+                  </li>
+                ))}
+              </ul>
+            ) : null}
+            {mergeSourceId ? (
+              <p className="rounded-md border border-destructive/40 bg-destructive/5 px-3 py-2 text-xs text-destructive">
+                Riwayat siswa yang dipilih pindah ke {s?.user.name ?? 'siswa ini'} — akun dan
+                profil siswa yang dipilih <strong>dihapus permanen</strong> dan tidak bisa dikembalikan.
+              </p>
+            ) : null}
+          </div>
+          <DialogFooter>
+            <Button variant="ghost" onClick={() => setMergeOpen(false)}>Batal</Button>
+            <Button
+              variant="destructive"
+              disabled={!mergeSourceId || mergeM.isPending}
+              onClick={() => mergeM.mutate()}
+            >
+              {mergeM.isPending ? 'Menggabungkan…' : 'Gabungkan & hapus akun itu'}
             </Button>
           </DialogFooter>
         </DialogContent>

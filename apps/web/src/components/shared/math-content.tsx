@@ -92,7 +92,7 @@ const FORMAT_TAGS: Record<string, 'strong' | 'em' | 'u' | 'sub' | 'sup' | 's'> =
 
 /** true bila teks mengandung tag format inline dari whitelist. */
 export function hasFormatHtml(text: string): boolean {
-  return /<\/?(b|strong|i|em|u|ins|sub|sup|s|strike|del|ul|ol|li)(\s[^>]*)?>/i.test(text);
+  return /<\/?(b|strong|i|em|u|ins|sub|sup|s|strike|del|ul|ol|li|p|div|br)(\s[^>]*)?>/i.test(text);
 }
 
 /**

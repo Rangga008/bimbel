@@ -523,6 +523,70 @@ export class QuestionsService {
       .sort((a, b) => a.localeCompare(b));
   }
 
+  /** Bank bacaan — stimulus berbeda di seluruh bank soal, lengkap dengan
+   *  jumlah pemakaian & gambar, untuk picker yang bisa dicari. Pencarian
+   *  dicocokkan terhadap teks TANPA tag HTML supaya format bold/italic tidak
+   *  memutus kata yang dicari. */
+  async stimulusBank(actor?: AuthenticatedUser, search?: string, subjectId?: string) {
+    const scope = actor ? await this.tutorScope.for(actor) : null;
+    const grouped = await this.prisma.question.groupBy({
+      by: ['stimulus'],
+      where: {
+        deletedAt: null,
+        stimulus: { not: null },
+        ...(subjectId ? { subjectId } : {}),
+        ...(scope
+          ? {
+              OR: [
+                { programId: { in: scope.programIds } },
+                { levelId: { in: scope.levelIds } },
+                { subjectId: { in: scope.subjectIds } },
+                { createdBy: actor!.id },
+              ],
+            }
+          : {}),
+      },
+      _count: { stimulus: true },
+      _max: { updatedAt: true },
+    });
+    const stripHtml = (s: string) => s.replace(/<[^>]*>/g, ' ');
+    const needle = search?.trim().toLowerCase() ?? '';
+    let rows = grouped
+      .filter((g) => g.stimulus)
+      .map((g) => ({
+        stimulus: g.stimulus!,
+        usageCount: g._count.stimulus,
+        updatedAt: g._max.updatedAt,
+      }));
+    if (needle) {
+      rows = rows.filter((r) => stripHtml(r.stimulus).toLowerCase().includes(needle));
+    }
+    rows.sort((a, b) => (b.updatedAt?.getTime() ?? 0) - (a.updatedAt?.getTime() ?? 0));
+    rows = rows.slice(0, 25);
+    if (!rows.length) return [];
+    // Gambar pendamping (bila ada) — ambil satu contoh per stimulus.
+    const withImage = await this.prisma.question.findMany({
+      where: {
+        deletedAt: null,
+        stimulus: { in: rows.map((r) => r.stimulus) },
+        stimulusImageUrl: { not: null },
+      },
+      select: { stimulus: true, stimulusImageUrl: true },
+      orderBy: { updatedAt: 'desc' },
+      take: 200,
+    });
+    const imageByStimulus = new Map<string, string>();
+    for (const row of withImage) {
+      if (row.stimulus && row.stimulusImageUrl && !imageByStimulus.has(row.stimulus)) {
+        imageByStimulus.set(row.stimulus, row.stimulusImageUrl);
+      }
+    }
+    return rows.map((r) => ({
+      ...r,
+      stimulusImageUrl: imageByStimulus.get(r.stimulus) ?? null,
+    }));
+  }
+
   /** Pasang/lepas bacaan yang sama ke banyak soal sekaligus.
    *  stimulus null = lepas bacaan (gambar ikut dibersihkan). */
   async setStimulusBulk(

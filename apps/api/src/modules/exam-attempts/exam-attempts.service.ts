@@ -901,12 +901,21 @@ export class ExamAttemptsService {
     });
 
     // IN_PROGRESS + LOCKED ikut di-submit — jawaban apa adanya ikut dinilai.
+    // Tiap attempt diisolasi try/catch: satu attempt korup tidak boleh
+    // menggugurkan penutupan attempt lain (sebelumnya throw pertama menghentikan
+    // loop → sisa attempt menggantung IN_PROGRESS selamanya di ujian ENDED).
     const inProgress = await this.prisma.examAttempt.findMany({
       where: { examId, status: { in: ['IN_PROGRESS', 'LOCKED'] } },
       select: { id: true },
     });
+    const failed: string[] = [];
     for (const a of inProgress) {
-      await this.autoSubmit(a.id);
+      try {
+        await this.autoSubmit(a.id);
+      } catch (error) {
+        failed.push(a.id);
+        console.error(`[endExam] Gagal auto-submit attempt ${a.id}:`, error);
+      }
     }
 
     const summary = await this.prisma.examAttempt.groupBy({
@@ -917,7 +926,8 @@ export class ExamAttemptsService {
     return {
       examId,
       status: 'ENDED' as const,
-      autoSubmitted: inProgress.length,
+      autoSubmitted: inProgress.length - failed.length,
+      failedAutoSubmit: failed.length,
       attemptSummary: summary.map((s) => ({
         status: s.status,
         count: s._count._all,

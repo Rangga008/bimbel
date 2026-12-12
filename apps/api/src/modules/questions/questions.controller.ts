@@ -147,6 +147,16 @@ export class QuestionsController {
     return this.questions.stimuli(actor, subjectId);
   }
 
+  @Get('questions/stimulus-bank')
+  @RequirePermissions(PERMISSION_CODES.QUESTION_MANAGE)
+  async stimulusBank(
+    @CurrentUser() actor: AuthenticatedUser,
+    @Query('search') search?: string,
+    @Query('subjectId') subjectId?: string,
+  ) {
+    return this.questions.stimulusBank(actor, search, subjectId);
+  }
+
   @Post('questions/stimulus/bulk')
   @RequirePermissions(PERMISSION_CODES.QUESTION_MANAGE)
   async stimulusBulk(

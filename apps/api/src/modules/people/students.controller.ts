@@ -140,6 +140,37 @@ export class StudentsController {
   }
 
   /**
+   * Gabungkan siswa kembar: seluruh jejak `sourceStudentId` dipindah ke siswa
+   * ini, lalu profil+akun source dihapus — login yang bertahan milik siswa ini.
+   */
+  @Post('students/:id/merge')
+  @RequirePermissions(PERMISSION_CODES.PEOPLE_STUDENT_MANAGE)
+  async merge(
+    @Param('id') id: string,
+    @Body() body: { sourceStudentId?: string },
+    @CurrentUser() actor: AuthenticatedUser,
+    @Req() req: Request,
+  ) {
+    if (!body.sourceStudentId) throw new BadRequestException('sourceStudentId wajib diisi.');
+    const result = await this.people.mergeStudents(id, body.sourceStudentId);
+    await this.audit.log({
+      actorId: actor.id,
+      action: 'STUDENT_MERGED',
+      entity: 'Student',
+      entityId: id,
+      newData: {
+        removedStudentId: result.removedStudentId,
+        removedAccount: result.removedAccount,
+        moved: result.moved,
+        droppedExamAttempts: result.droppedExamAttempts,
+      },
+      ipAddress: req.ip,
+      userAgent: req.headers['user-agent'],
+    });
+    return result;
+  }
+
+  /**
    * Hapus permanen — hanya siswa tanpa jejak akademik/finance.
    * Yang sudah punya histori ditolak (pakai nonaktifkan).
    */

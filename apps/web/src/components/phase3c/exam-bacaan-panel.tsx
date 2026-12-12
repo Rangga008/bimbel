@@ -16,10 +16,11 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
-import { Textarea } from '@/components/ui/textarea';
 import { ImagePickerField } from '@/components/shared/image-picker-field';
 import { ConfirmDialog } from '@/components/shared/confirm-dialog';
-import { plainPreview } from '@/components/shared/math-content';
+import { RichTextInput } from '@/components/shared/rich-text-input';
+import { StimulusBankPicker } from '@/components/shared/stimulus-bank-picker';
+import { MathContent, plainPreview } from '@/components/shared/math-content';
 import { apiFetch, ApiError, resolveAssetUrl } from '@/lib/api-client';
 
 interface BacaanQuestion {
@@ -191,7 +192,9 @@ export function ExamBacaanPanel({
                       <Badge variant="default" className="mt-0.5 shrink-0">{g.subjectName}</Badge>
                     )}
                     <div className="min-w-0">
-                      <p className="whitespace-pre-wrap text-sm">{g.stimulus}</p>
+                      <div className="text-sm">
+                        <MathContent text={g.stimulus} />
+                      </div>
                       {g.imageUrl && (
                         <img
                           src={resolveAssetUrl(g.imageUrl)}
@@ -308,10 +311,16 @@ function BacaanEditDialog({
         <div className="flex max-h-[70vh] flex-col gap-3 overflow-y-auto pr-1">
           <div className="flex flex-col gap-1.5">
             <label className="text-sm font-medium">Teks Bacaan</label>
-            <Textarea
+            <StimulusBankPicker
+              onPick={(item) => {
+                setText(item.stimulus);
+                if (item.stimulusImageUrl) setImageUrl(item.stimulusImageUrl);
+              }}
+            />
+            <RichTextInput
               value={text}
-              onChange={(e) => setText(e.target.value)}
-              rows={5}
+              onChange={setText}
+              minHeight={140}
               placeholder="Tulis teks bacaan panjang di sini…"
             />
           </div>

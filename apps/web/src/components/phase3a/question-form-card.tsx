@@ -8,6 +8,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
 import { RichTextInput } from '@/components/shared/rich-text-input';
+import { StimulusBankPicker } from '@/components/shared/stimulus-bank-picker';
 import { apiFetch } from '@/lib/api-client';
 import type { LevelItem, ProgramItem, SubjectItem } from '@/lib/phase3a-types';
 import { QUESTION_TYPES, DIFFICULTY_LEVELS } from '@/lib/phase3a-types';
@@ -138,16 +139,6 @@ export function QuestionFormCard({
     : (subjectsQ.data?.map((s) => ({ value: s.id, label: `${s.code} — ${s.name}` })) || []);
 
   const [optionImageIdx, setOptionImageIdx] = useState<number | null>(null);
-  // Daftar bacaan yang sudah ada (per mapel) — pilih untuk memakai teks sama.
-  const stimuliQ = useQuery({
-    queryKey: ['question-stimuli', draft.subjectId],
-    queryFn: () =>
-      apiFetch<string[]>(
-        `/questions/stimuli${draft.subjectId ? `?subjectId=${draft.subjectId}` : ''}`,
-      ),
-    staleTime: 60_000,
-  });
-  const stimuli = stimuliQ.data ?? [];
 
   const needsOptions =
     draft.type === 'SINGLE_CHOICE' || draft.type === 'MULTIPLE_CHOICE' ||
@@ -338,22 +329,16 @@ export function QuestionFormCard({
 
         <div className="flex flex-col gap-1.5">
           <Label>Bacaan bersama (opsional)</Label>
-          {stimuli.length > 0 && (
-            <select
-              className="h-9 rounded-md border border-input bg-background px-3 text-xs"
-              value=""
-              onChange={(e) => {
-                if (e.target.value) onChange({ ...draft, stimulus: e.target.value });
-              }}
-            >
-              <option value="">— Pakai bacaan yang sudah ada ({stimuli.length}) —</option>
-              {stimuli.map((t, i) => (
-                <option key={i} value={t}>
-                  {t.length > 90 ? `${t.slice(0, 90)}…` : t}
-                </option>
-              ))}
-            </select>
-          )}
+          <StimulusBankPicker
+            subjectId={draft.subjectId || null}
+            onPick={(item) =>
+              onChange({
+                ...draft,
+                stimulus: item.stimulus,
+                ...(item.stimulusImageUrl ? { stimulusImageUrl: item.stimulusImageUrl } : {}),
+              })
+            }
+          />
           <RichTextInput
             minHeight={56}
             value={draft.stimulus}
