@@ -68,7 +68,7 @@ export class ExamAutoSubmitService implements OnModuleInit, OnModuleDestroy {
       // (scheduled_end_at < now). Attempt LOCKED ikut di-submit dengan jawaban
       // apa adanya — siswa yang terkunci dan tidak di-unlock sebelum waktu
       // habis tetap dinilai sejauh soal terakhir yang dia jawab.
-      const attemptsToSubmit = await this.prisma.examAttempt.findMany({
+      const windowCandidates = await this.prisma.examAttempt.findMany({
         where: {
           status: { in: ['IN_PROGRESS', 'LOCKED'] },
           exam: {
@@ -79,16 +79,39 @@ export class ExamAutoSubmitService implements OnModuleInit, OnModuleDestroy {
             OR: [{ scheduledEndAt: { lt: now } }, { status: 'ENDED' }],
           },
         },
-        include: {
-          exam: {
-            select: {
-              id: true,
-              title: true,
-              scheduledEndAt: true,
-            },
-          },
-        },
+        select: { id: true },
       });
+
+      // Batas waktu pengerjaan per-attempt (durationMinutes) — ujian dengan
+      // jadwal berminggu-minggu membuat attempt yang ditinggal siswa menggantung
+      // berhari-hari walau jam pengerjaannya sendiri sudah lama habis. Interval
+      // tidak bisa dihitung di where Prisma, jadi kandidat dicari lewat SQL.
+      // Hanya ujian TANPA subtes — ujian bersubtes sudah diatur timer per-subtes.
+      const durationExpired = await this.prisma.$queryRaw<Array<{ id: string }>>`
+        SELECT a.id FROM exam_attempts a
+        JOIN exams e ON e.id = a."examId"
+        WHERE a.status IN ('IN_PROGRESS', 'LOCKED')
+          AND e."durationMinutes" IS NOT NULL
+          AND e."durationMinutes" > 0
+          AND a."startedAt" + make_interval(mins => e."durationMinutes") < now()
+          AND NOT EXISTS (SELECT 1 FROM exam_subtes s WHERE s."examId" = e.id)
+      `;
+
+      // Fetch seragam berdasar gabungan ID — bentuk baris konsisten apa pun
+      // sumber kandidatnya.
+      const candidateIds = [
+        ...new Set([...windowCandidates.map((a) => a.id), ...durationExpired.map((a) => a.id)]),
+      ];
+      const attemptsToSubmit = candidateIds.length
+        ? await this.prisma.examAttempt.findMany({
+            where: { id: { in: candidateIds } },
+            include: {
+              exam: {
+                select: { id: true, title: true, scheduledEndAt: true },
+              },
+            },
+          })
+        : [];
 
       if (attemptsToSubmit.length === 0) {
         return; // Tidak ada yang perlu di-submit

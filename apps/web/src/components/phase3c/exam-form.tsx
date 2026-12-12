@@ -493,10 +493,16 @@ export function ExamForm({
               })
             }
           />
-          {subtesMode && (
+          {subtesMode ? (
             <p className="text-xs text-muted-foreground">
               Mode subtes aktif — durasi per subtes diatur di tiap subtes di bawah;
               kolom ini hanya info total untuk tampilan.
+            </p>
+          ) : (
+            <p className="text-xs text-muted-foreground">
+              Jam pengerjaan per siswa — jawaban tidak bisa disimpan dan attempt
+              dikumpulkan otomatis begitu waktunya habis. Kosongkan untuk tidak
+              membatasi (hanya mengikuti jadwal tutup ujian).
             </p>
           )}
         </div>

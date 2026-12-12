@@ -154,6 +154,7 @@ export interface ExamAttemptDetail extends ProctoringFields {
     title: string;
     scheduledStartAt: string;
     scheduledEndAt: string;
+    durationMinutes?: number | null;
     proctoringEnabled?: boolean;
     showResultImmediately?: boolean;
     subtes?: { id: string; name: string; durationMinutes: number; sortOrder: number }[];

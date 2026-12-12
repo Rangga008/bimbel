@@ -208,6 +208,7 @@ export class ExamAttemptsService {
             status: true,
             scheduledStartAt: true,
             scheduledEndAt: true,
+            durationMinutes: true,
             proctoringEnabled: true,
             showResultImmediately: true,
             subtes: {
@@ -381,7 +382,16 @@ export class ExamAttemptsService {
     const student = await this.requireStudent(userId);
     const attempt = await this.prisma.examAttempt.findUnique({
       where: { id: attemptId },
-      include: { exam: { select: { status: true, scheduledEndAt: true } } },
+      include: {
+        exam: {
+          select: {
+            status: true,
+            scheduledEndAt: true,
+            durationMinutes: true,
+            subtes: { select: { id: true }, take: 1 },
+          },
+        },
+      },
     });
     if (!attempt || attempt.studentId !== student.id) {
       throw new NotFoundException('Attempt tidak ditemukan.');
@@ -393,6 +403,19 @@ export class ExamAttemptsService {
     }
     if (attempt.status !== 'IN_PROGRESS') {
       throw new BadRequestException('Attempt ini sudah dikumpulkan.');
+    }
+    // Batas waktu pengerjaan per-attempt (durationMinutes) — berlaku untuk
+    // ujian tanpa subtes (ujian bersubtes diatur timer per-subtes). Tanpa
+    // guard ini siswa bisa terus menjawab melewati jam pengerjaannya selama
+    // jadwal ujian masih terbuka.
+    if (
+      attempt.exam.durationMinutes &&
+      attempt.exam.subtes.length === 0 &&
+      Date.now() > attempt.startedAt.getTime() + attempt.exam.durationMinutes * 60_000
+    ) {
+      throw new BadRequestException(
+        'Waktu pengerjaan Anda sudah habis. Jawaban tidak dapat disimpan lagi.',
+      );
     }
     if (attempt.exam.status === 'ENDED') {
       throw new BadRequestException(

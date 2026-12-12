@@ -1543,7 +1543,7 @@ model Exam {
   scheduledEndAt   DateTime   // Waktu selesai global (server-side)
   status           ExamStatus @default(DRAFT)
   maxScore         Int        @default(0) // Total poin dari semua soal
-  durationMinutes  Int?       // Durasi dalam menit (opsional, untuk display saja)
+  durationMinutes  Int?       // Jam pengerjaan per-attempt (menit) — DITEGAKKAN server: attempt menyimpan jawaban & disapu auto-submit begitu startedAt+durasi lewat. Hanya ujian tanpa subtes; ujian bersubtes memakai timer per-subtes.
   /// Proteksi ujian: fullscreen + kunci attempt saat siswa keluar
   /// aplikasi/halaman. Mati = siswa bebas keluar masuk, hanya auto-submit
   /// saat waktu habis yang tetap berlaku.

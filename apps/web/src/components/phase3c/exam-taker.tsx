@@ -272,7 +272,15 @@ export function ExamTaker({ attemptId }: ExamTakerProps) {
     return () => clearInterval(interval);
   }, [attempt?.id, attempt?.status]);
 
-  const endTime = attempt ? new Date(attempt.exam.scheduledEndAt).getTime() : 0;
+  // Batas akhir efektif = yang lebih dulu dari jadwal tutup ujian ATAU
+  // jam pengerjaan per-attempt (durationMinutes — mulai dihitung saat siswa
+  // mulai). Ujian bersubtes memakai timer per-subtes, bukan durationMinutes.
+  const windowEnd = attempt ? new Date(attempt.exam.scheduledEndAt).getTime() : 0;
+  const attemptEnd =
+    attempt?.exam.durationMinutes && !(attempt.exam.subtes?.length)
+      ? new Date(attempt.startedAt).getTime() + attempt.exam.durationMinutes * 60_000
+      : null;
+  const endTime = attemptEnd ? Math.min(windowEnd, attemptEnd) : windowEnd;
   const timeLeft = attempt ? Math.max(0, endTime - now) : 0;
 
   useEffect(() => {
