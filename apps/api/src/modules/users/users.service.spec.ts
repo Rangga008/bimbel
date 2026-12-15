@@ -29,11 +29,12 @@ describe('UsersService (Fase 0b)', () => {
     ).rejects.toThrow('Role tidak dikenal.');
   });
 
-  it('createUserForPerson menolak email duplikat (transaksi rollback)', async () => {
+  it('createUserForPerson menolak email duplikat akun AKTIF (transaksi rollback)', async () => {
     const svc = makeService();
     const fakeTx = {
       user: {
-        findUnique: async () => ({ id: 'ada' }),
+        findUnique: async () => ({ id: 'ada', isActive: true }),
+        update: jest.fn(),
         create: jest.fn(),
       },
       role: { findUnique: async () => ({ id: 'role-id' }) },
@@ -49,9 +50,37 @@ describe('UsersService (Fase 0b)', () => {
         roleName: ROLE_NAMES.TUTOR,
         tempPassword: 'TempPass123!',
       }),
-    ).rejects.toThrow('Email sudah dipakai akun lain.');
+    ).rejects.toThrow('Email sudah dipakai akun aktif lain.');
     expect(fakeTx.user.create).not.toHaveBeenCalled();
     expect(fakeTx.userRole.create).not.toHaveBeenCalled();
+  });
+
+  it('createUserForPerson meliberasi email akun nonaktif (placeholder) lalu lanjut membuat user', async () => {
+    const svc = makeService();
+    const fakeTx = {
+      user: {
+        findUnique: async () => ({ id: 'hantu', isActive: false }),
+        update: jest.fn(),
+        create: jest.fn().mockResolvedValue({ id: 'user-baru', tempPassword: 'x' }),
+      },
+      role: { findUnique: async () => ({ id: 'role-id' }) },
+      userRole: { create: jest.fn() },
+    };
+    (svc as unknown as { prisma: unknown }).prisma = {
+      $transaction: (fn: (tx: unknown) => Promise<unknown>) => fn(fakeTx),
+    };
+    await svc.createUserForPerson({
+      email: 'dipakai@bimbel.test',
+      name: 'Pendaftar Baru',
+      roleName: ROLE_NAMES.TUTOR,
+      tempPassword: 'TempPass123!',
+    });
+    // Email akun hantu ditulis ulang ke placeholder unik — email asli bebas.
+    expect(fakeTx.user.update).toHaveBeenCalledWith({
+      where: { id: 'hantu' },
+      data: { email: 'nonaktif+hantu@placeholder.bimbelgfs' },
+    });
+    expect(fakeTx.user.create).toHaveBeenCalled();
   });
 
   it('createUserForPerson sukses membuat user + 1 role, kembalikan tempPassword', async () => {

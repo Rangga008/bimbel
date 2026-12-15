@@ -17,20 +17,24 @@ function makeService(): QuestionsImportService {
   );
 }
 
+interface ParsedRowView {
+  no: number;
+  type?: string;
+  content: string;
+  kunci: string;
+  options: string[];
+  stimulus: string;
+  contentImages: string[];
+}
+
 async function parseDocx(svc: QuestionsImportService, buf: Buffer) {
   // parseDocx private — dipanggil langsung demi unit test parser.
-  return (svc as unknown as { parseDocx(b: Buffer): Promise<{ rows: never[] }> }).parseDocx(buf) as Promise<{
-    rows: {
-      no: number;
-      type?: string;
-      content: string;
-      kunci: string;
-      options: string[];
-      stimulus: string;
-      contentImages: string[];
-    }[];
-    images: Map<string, { name: string }>;
-  }>;
+  return (svc as unknown as {
+    parseDocx(b: Buffer): Promise<{
+      rows: ParsedRowView[];
+      images: Map<string, { name: string }>;
+    }>;
+  }).parseDocx(buf);
 }
 
 // ---------- fixture builder: docx minimal ala templateDocx ----------
