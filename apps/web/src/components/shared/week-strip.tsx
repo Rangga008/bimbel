@@ -14,6 +14,17 @@ const MONTH_NAMES = [
 ];
 const MONTH_SHORT = ["Jan", "Feb", "Mar", "Apr", "Mei", "Jun", "Jul", "Agu", "Sep", "Okt", "Nov", "Des"];
 
+
+/** Sel grid tanggal untuk picker: null = slot kosong sebelum tanggal 1 (Senin=0). */
+function pickerCells(year: number, month: number): (Date | null)[] {
+	const first = new Date(year, month, 1);
+	const offset = (first.getDay() + 6) % 7;
+	const daysInMonth = new Date(year, month + 1, 0).getDate();
+	const cells: (Date | null)[] = Array.from({ length: offset }, () => null);
+	for (let d = 1; d <= daysInMonth; d++) cells.push(new Date(year, month, d));
+	return cells;
+}
+
 export function dayKey(d: Date) {
 	return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 }
@@ -37,8 +48,9 @@ export function WeekStrip({
 }) {
 	const today = new Date();
 	const [monthPickerOpen, setMonthPickerOpen] = useState(false);
-	// Tahun yang sedang dijelajah di panel bulan — default mengikuti tanggal terpilih.
+	// Tahun+bulan yang sedang dijelajah di panel picker — default mengikuti tanggal terpilih.
 	const [pickerYear, setPickerYear] = useState(() => selected.getFullYear());
+	const [pickerMonth, setPickerMonth] = useState(() => selected.getMonth());
 	const todayKey = dayKey(today);
 	const selectedKey = dayKey(selected);
 	const weekStart = mondayOf(selected);
@@ -71,7 +83,7 @@ export function WeekStrip({
 				</Button>
 				<button
 					type="button"
-					onClick={() => { setPickerYear(selected.getFullYear()); setMonthPickerOpen((o) => !o); }}
+					onClick={() => { setPickerYear(selected.getFullYear()); setPickerMonth(selected.getMonth()); setMonthPickerOpen((o) => !o); }}
 					className="flex items-center gap-1 rounded-md px-2 py-1 text-sm font-semibold hover:bg-muted"
 					aria-expanded={monthPickerOpen}
 				>
@@ -107,22 +119,62 @@ export function WeekStrip({
 					<div className="grid grid-cols-4 gap-1">
 						{MONTH_SHORT.map((m, idx) => {
 							const isCurrent = pickerYear === selected.getFullYear() && idx === selected.getMonth();
+							const isBrowsing = idx === pickerMonth;
 							return (
 								<button
 									key={m}
 									type="button"
-									onClick={() => {
-										// Lompat bulan — tanggal dipertahankan, dijepit ke panjang bulan tujuan.
-										const lastDay = new Date(pickerYear, idx + 1, 0).getDate();
-										onSelect(new Date(pickerYear, idx, Math.min(selected.getDate(), lastDay)));
-										setMonthPickerOpen(false);
-									}}
+									onClick={() => setPickerMonth(idx)}
 									className={cn(
 										"rounded-lg px-2 py-1.5 text-sm transition-colors",
-										isCurrent ? "bg-brand-blue-600 font-semibold text-white" : "hover:bg-muted",
+										isBrowsing
+											? "bg-brand-blue-600 font-semibold text-white"
+											: isCurrent
+												? "font-semibold text-brand-blue-700 ring-1 ring-inset ring-brand-blue-300 hover:bg-muted dark:text-brand-blue-300"
+												: "hover:bg-muted",
 									)}
 								>
 									{m}
+								</button>
+							);
+						})}
+					</div>
+					{/* Grid tanggal bulan yang dipilih di atas — pencet tanggal langsung
+					    memilih + menutup panel. Titik penanda sesi tetap tampil. */}
+					<div className="grid grid-cols-7 gap-0.5 border-t pt-2 text-center">
+						{DAY_NAMES.map((d) => (
+							<div key={d} className="py-0.5 text-[10px] font-medium text-muted-foreground">{d}</div>
+						))}
+						{pickerCells(pickerYear, pickerMonth).map((d, i) => {
+							if (!d) return <div key={`kosong-${i}`} />;
+							const key = dayKey(d);
+							const isSelected = key === selectedKey;
+							const isToday = key === todayKey;
+							const hasDot = dotKeys?.has(key) ?? false;
+							return (
+								<button
+									key={key}
+									type="button"
+									onClick={() => {
+										onSelect(new Date(d.getFullYear(), d.getMonth(), d.getDate()));
+										setMonthPickerOpen(false);
+									}}
+									className={cn(
+										"flex flex-col items-center gap-0.5 rounded-lg py-1 text-sm transition-colors",
+										isSelected
+											? "bg-brand-blue-600 font-semibold text-white"
+											: isToday
+												? "bg-brand-blue-50 font-semibold text-brand-blue-700 hover:bg-brand-blue-100 dark:bg-brand-blue-950/40 dark:text-brand-blue-300"
+												: "hover:bg-muted",
+									)}
+								>
+									<span className="leading-none tabular-nums">{d.getDate()}</span>
+									<span
+										className={cn(
+											"size-1 rounded-full",
+											hasDot ? (isSelected ? "bg-white" : "bg-brand-blue-500") : "bg-transparent",
+										)}
+									/>
 								</button>
 							);
 						})}
