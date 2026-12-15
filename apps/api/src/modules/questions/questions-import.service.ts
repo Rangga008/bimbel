@@ -3,6 +3,7 @@ import {
   ConflictException,
   ForbiddenException,
   Injectable,
+  Logger,
 } from '@nestjs/common';
 import ExcelJS from 'exceljs';
 import JSZip from 'jszip';
@@ -515,6 +516,107 @@ export class QuestionsImportService {
    * ditulis sebagai blok `[TABEL]…[/TABEL]` (satu baris tabel = satu baris
    * "sel | sel") — dirender ulang jadi tabel asli oleh MathContent di web.
    */
+  /**
+   * Teks polos untuk keputusan STRUKTURAL — buang tag formatting (<b>/<i>/<u>
+   * dst), token gambar, dan entity HTML. Sejak import mempertahankan format
+   * bold/italic/underline, sel header Word (yang memang bold) tiba sebagai
+   * "<b>No</b>" — membandingkan mentah dengan keyword "no" tidak pernah cocok
+   * dan parser salah masuk mode blok (seluruh tabel jadi satu soal bogus).
+   * Helper ini HANYA untuk deteksi (header, label, marker) dan nilai metadata
+   * (tipe/kunci/no/poin); konten soal tetap mempertahankan formatting aslinya.
+   */
+  private plainText(s: string): string {
+    return s
+      .replace(/\[IMG:rId\d+\]/g, ' ')
+      .replace(/<[^>]+>/g, '')
+      .replace(/&amp;/g, '&')
+      .replace(/&lt;/g, '<')
+      .replace(/&gt;/g, '>')
+      .replace(/&quot;/g, '"')
+      .replace(/&#39;|&apos;/g, "'")
+      .replace(/ /g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+  }
+
+  /**
+   * Belah "KUNCI: nilai" secara depth-aware terhadap tag — key dinilai dari
+   * teks polosnya, value dikembalikan MENTAH (formatting rich utuh). Titik
+   * dua pemisah adalah ':' pertama di luar tag; '<' literal tidak mungkin
+   * muncul sebagai teks karena entity XML sudah ter-escape.
+   */
+  private splitKeyValueRich(line: string): { key: string; valueRaw: string } | null {
+    let inTag = false;
+    for (let i = 0; i < line.length; i++) {
+      const ch = line[i];
+      if (ch === '<') { inTag = true; continue; }
+      if (ch === '>') { inTag = false; continue; }
+      if (inTag) continue;
+      if (ch === ':') {
+        const key = this.plainText(line.slice(0, i)).toUpperCase();
+        if (!/^[A-Z]+(?:\s+[A-Z0-9]+)?$/.test(key)) return null;
+        return {
+          key,
+          valueRaw: this.dropOrphanClosers(line.slice(i + 1)).trim(),
+        };
+      }
+    }
+    return null;
+  }
+
+  /**
+   * Buang closer b/i/u yang yatim dari potongan nilai hasil belahan baris.
+   * Membelah "<b>A. </b>teks" di tengah meninggalkan "</b>" tanpa pembuka di
+   * bagian nilai — closer semacam itu (dan closer yang memang tak berpasangan)
+   * dibuang supaya HTML konten tidak malformed. Tag yang seimbang di dalam
+   * nilai sendiri tidak disentuh.
+   */
+  private dropOrphanClosers(value: string): string {
+    const depth: Record<string, number> = { b: 0, i: 0, u: 0 };
+    let out = '';
+    let last = 0;
+    const re = /<(b|i|u)>|<\/(b|i|u)>/g;
+    let m: RegExpExecArray | null;
+    while ((m = re.exec(value))) {
+      if (m[1]) {
+        depth[m[1]]++;
+        continue;
+      }
+      const tag = m[2];
+      if (depth[tag] > 0) {
+        depth[tag]--;
+        continue;
+      }
+      out += value.slice(last, m.index);
+      last = m.index + m[0].length;
+    }
+    return out + value.slice(last);
+  }
+
+  /**
+   * Belah baris opsi "A. teks" / "B) teks" secara depth-aware — huruf opsi
+   * yang ikut ter-bold ("<b>A.</b>") tetap dikenali; teks opsi dikembalikan
+   * mentah supaya formatting di dalamnya utuh.
+   */
+  private splitOptionRich(line: string): { idx: number; valueRaw: string } | null {
+    let inTag = false;
+    for (let i = 0; i < line.length; i++) {
+      const ch = line[i];
+      if (ch === '<') { inTag = true; continue; }
+      if (ch === '>') { inTag = false; continue; }
+      if (inTag) continue;
+      if (ch === '.' || ch === ')') {
+        const prefix = this.plainText(line.slice(0, i)).toUpperCase().replace(/^OPSI\s*/, '');
+        if (!/^[A-E]$/.test(prefix)) return null;
+        return {
+          idx: OPTION_LETTERS.indexOf(prefix),
+          valueRaw: this.dropOrphanClosers(line.slice(i + 1)).trim(),
+        };
+      }
+    }
+    return null;
+  }
+
   private cellText(tcXml: string, usedRelIds: Set<string>): string {
     const inner = this.unwrapTag(tcXml, 'tc');
     const parts: string[] = [];
@@ -912,8 +1014,10 @@ export class QuestionsImportService {
       'no', 'nomor', 'tipe', 'type', 'soal', 'pertanyaan', 'isi soal',
       'kunci', 'jawaban', 'poin', 'kesulitan', 'pembahasan', 'solusi', 'gambar',
     ]);
-    const isHeader = (c: string) =>
-      HEAD_KEYS.has(c.toLowerCase().trim()) || /^opsi\s*[a-e]$/i.test(c.trim());
+    const isHeader = (c: string) => {
+      const p = this.plainText(c).toLowerCase();
+      return HEAD_KEYS.has(p) || /^opsi\s*[a-e]$/.test(p);
+    };
     const headerHits = tableRows[0].filter(isHeader).length;
     return headerHits >= 2
       ? this.parseTableGrid(tableRows, baseNo)
@@ -923,7 +1027,7 @@ export class QuestionsImportService {
   /** Tabel grid — baris 1 header seperti template Excel. */
   private parseTableGrid(tableRows: string[][], baseNo: number): ParsedRow[] {
     const colOf = (c: string): { key?: string; optIdx?: number } => {
-      const h = c.toLowerCase().trim();
+      const h = this.plainText(c).toLowerCase();
       const optM = h.match(/^opsi\s*([a-e])$/) ?? h.match(/^([a-e])$/);
       if (optM) return { optIdx: OPTION_LETTERS.indexOf(optM[1].toUpperCase()) };
       if (/^(no|nomor)$/.test(h)) return { key: 'no' };
@@ -948,9 +1052,9 @@ export class QuestionsImportService {
     for (const cells of tableRows.slice(1)) {
       if (
         typeIdx0 >= 0 &&
-        /^(bacaan|stimulus|wacana)$/i.test((cells[typeIdx0] ?? '').trim())
+        /^(bacaan|stimulus|wacana)$/i.test(this.plainText(cells[typeIdx0] ?? ''))
       ) {
-        const name = (noIdx0 >= 0 ? cells[noIdx0] ?? '' : '').trim();
+        const name = this.plainText(noIdx0 >= 0 ? cells[noIdx0] ?? '' : '');
         const text = (stimIdx0 >= 0 ? cells[stimIdx0] ?? '' : '').trim();
         if (name && text) namedStimuli.set(name, text);
       }
@@ -961,9 +1065,9 @@ export class QuestionsImportService {
       // Baris marker Tipe=BACAAN — bernama masuk map; tanpa nama positional.
       if (
         typeIdx0 >= 0 &&
-        /^(bacaan|stimulus|wacana)$/i.test((cells[typeIdx0] ?? '').trim())
+        /^(bacaan|stimulus|wacana)$/i.test(this.plainText(cells[typeIdx0] ?? ''))
       ) {
-        const name = (noIdx0 >= 0 ? cells[noIdx0] ?? '' : '').trim();
+        const name = this.plainText(noIdx0 >= 0 ? cells[noIdx0] ?? '' : '');
         if (!name)
           currentStimulus = (stimIdx0 >= 0 ? cells[stimIdx0] ?? '' : '').trim();
         continue;
@@ -975,22 +1079,22 @@ export class QuestionsImportService {
         if (!c) return;
         if (c.optIdx !== undefined && c.optIdx >= 0) {
           row.options[c.optIdx] = this.stripImgTokens(cell, this.optImages(row, c.optIdx));
-        } else if (c.key === 'no') row.no = Number(cell) || row.no;
-        else if (c.key === 'type') row.type = cell.trim() || undefined;
+        } else if (c.key === 'no') row.no = Number(this.plainText(cell)) || row.no;
+        else if (c.key === 'type') row.type = this.plainText(cell) || undefined;
         else if (c.key === 'content')
           row.content = this.stripImgTokens(cell, row.contentImages);
-        else if (c.key === 'kunci') row.kunci = cell.trim();
-        else if (c.key === 'points') row.points = Number(cell) || undefined;
-        else if (c.key === 'difficulty') row.difficulty = cell.trim() || undefined;
+        else if (c.key === 'kunci') row.kunci = this.plainText(cell);
+        else if (c.key === 'points') row.points = Number(this.plainText(cell)) || undefined;
+        else if (c.key === 'difficulty') row.difficulty = this.plainText(cell) || undefined;
         else if (c.key === 'explanation')
           row.explanation = this.stripImgTokens(cell, row.explanationImages);
         else if (c.key === 'stimulus' && cell.trim()) {
           const v = cell.trim();
-          const hit = namedStimuli.get(v);
+          const hit = namedStimuli.get(this.plainText(v));
           // Nilai pendek bergaya nama (mis. "B2") yang tidak terdefinisi
           // kemungkinan salah ketik referensi — tetap simpan apa adanya tapi
           // beri peringatan supaya mudah dilacak.
-          if (!hit && namedStimuli.size > 0 && /^[A-Za-z]{1,3}\d{1,3}$/.test(v))
+          if (!hit && namedStimuli.size > 0 && /^[A-Za-z]{1,3}\d{1,3}$/.test(this.plainText(v)))
             row.warnings.push(
               `Bacaan "${v}" tidak ada definisinya — dipakai sebagai teks langsung.`,
             );
@@ -1014,7 +1118,9 @@ export class QuestionsImportService {
     for (const cells of tableRows) {
       const label = cells[0]?.trim() ?? '';
       const val = cells.slice(1).join('\n').trim();
-      const k = label.toLowerCase();
+      // Label dinilai dari teks polosnya — label bold ("<b>Soal</b>") harus
+      // tetap dikenali; nilai di kolom berikutnya tetap mempertahankan format.
+      const k = this.plainText(label).toLowerCase();
       if (/^(soal|pertanyaan|isi soal)$/.test(k)) {
         row.content = this.stripImgTokens(val, row.contentImages);
         hasField = true;
@@ -1023,7 +1129,7 @@ export class QuestionsImportService {
         if (n) row.no = n;
         hasField = true;
       } else if (/^(tipe|type)$/.test(k)) {
-        row.type = val || undefined;
+        row.type = this.plainText(val) || undefined;
         hasField = true;
       } else if (/^(opsi\s*)?([a-e])\.?$/i.test(k)) {
         const idx = OPTION_LETTERS.indexOf(k.replace(/^opsi\s*/i, '').replace(/\.$/, '').toUpperCase());
@@ -1032,13 +1138,13 @@ export class QuestionsImportService {
           hasField = true;
         }
       } else if (/^(kunci|jawaban)$/.test(k)) {
-        row.kunci = val;
+        row.kunci = this.plainText(val);
         hasField = true;
       } else if (/^poin/.test(k)) {
-        row.points = Number(val) || undefined;
+        row.points = Number(this.plainText(val)) || undefined;
         hasField = true;
       } else if (/^(kesulitan|difficulty)/.test(k)) {
-        row.difficulty = val || undefined;
+        row.difficulty = this.plainText(val) || undefined;
         hasField = true;
       } else if (/^(pembahasan|solusi)/.test(k)) {
         row.explanation = this.stripImgTokens(val, row.explanationImages);
@@ -1052,6 +1158,19 @@ export class QuestionsImportService {
       } else if (!label && val) {
         row.content = `${row.content ? `${row.content}\n` : ''}${this.stripImgTokens(val, row.contentImages)}`;
       }
+    }
+    // Guard defensif: tabel multi-kolom yang TIDAK satu pun labelnya dikenali
+    // hampir pasti grid template yang gagal terdeteksi — menghasilkan soal
+    // bogus berisi rangkaian header (kasus produksi: content "<b>No</b>
+    // <b>Tipe</b> ..."). Lebih baik tidak menghasilkan apa pun + log jelas
+    // daripada satu soal sampah yang menyeret seluruh isi tabel.
+    if (!hasField && row.content && tableRows.some((r) => r.length >= 3)) {
+      console.warn(
+        '[QuestionsImport] Tabel tidak dikenali sebagai grid maupun blok — ' +
+          `${tableRows.length} baris x ${tableRows[0]?.length ?? 0} kolom dilewati. ` +
+          'Periksa header tabel di file sumber.',
+      );
+      return [];
     }
     return hasField || row.content ? [row] : [];
   }
@@ -1121,49 +1240,57 @@ export class QuestionsImportService {
     for (const raw of lines) {
       const line = raw.trim();
       if (!line) continue;
+      // Deteksi struktural memakai teks polos (label bold harus tetap dikenali);
+      // nilai konten diekstrak dari baris mentah supaya formatting utuh.
+      const plain = this.plainText(line);
       // Definisi bacaan bernama: "BACAAN B1: teks..." — di luar blok soal.
-      const namedDef = line.match(
-        /^(bacaan|stimulus|wacana)\s+(\S+)\s*:\s*(.*)$/i,
-      );
-      if (!cur && namedDef) {
-        namedStimuli.set(namedDef[2].trim(), namedDef[3].trim());
+      const kvLine = this.splitKeyValueRich(line);
+      if (
+        !cur &&
+        kvLine &&
+        /^(BACAAN|STIMULUS|WACANA)\s+\S+$/.test(kvLine.key)
+      ) {
+        const name = kvLine.key.split(/\s+/)[1];
+        namedStimuli.set(name, kvLine.valueRaw.trim());
         continue;
       }
       // Bacaan positional tanpa nama (kompat file lama).
-      const pre = line.match(/^(bacaan|stimulus|wacana)\s*:\s*(.*)$/i);
-      if (!cur && pre) {
-        pendingStimulus = pre[2].trim();
+      if (
+        !cur &&
+        kvLine &&
+        /^(BACAAN|STIMULUS|WACANA)$/.test(kvLine.key)
+      ) {
+        pendingStimulus = kvLine.valueRaw.trim();
         continue;
       }
-      if (/^SOAL\s+\d+/i.test(line)) {
+      if (/^SOAL\s+\d+/i.test(plain)) {
         if (cur) rows.push(cur);
         cur = this.newParsedRow(
-          Number(line.match(/\d+/)?.[0] ?? baseNo + rows.length + 1),
+          Number(plain.match(/\d+/)?.[0] ?? baseNo + rows.length + 1),
         );
         cur.stimulus = pendingStimulus;
         continue;
       }
       if (!cur) continue; // abaikan header/petunjuk sebelum SOAL pertama
-      const kv = line.match(/^([A-Za-z]+)\s*:\s*(.*)$/);
-      if (kv) {
-        const key = kv[1].toUpperCase();
-        const val = kv[2].trim();
-        if (key === 'TIPE' || key === 'TYPE') cur.type = val;
-        else if (key === 'KUNCI' || key === 'JAWABAN') cur.kunci = val;
-        else if (key === 'POIN' || key === 'POINTS') cur.points = Number(val) || undefined;
-        else if (key === 'KESULITAN') cur.difficulty = val;
+      if (kvLine) {
+        const key = kvLine.key;
+        const rich = kvLine.valueRaw;
+        const valPlain = this.plainText(rich);
+        if (key === 'TIPE' || key === 'TYPE') cur.type = valPlain;
+        else if (key === 'KUNCI' || key === 'JAWABAN') cur.kunci = valPlain;
+        else if (key === 'POIN' || key === 'POINTS') cur.points = Number(valPlain) || undefined;
+        else if (key === 'KESULITAN') cur.difficulty = valPlain;
         else if (key === 'PEMBAHASAN')
-          cur.explanation = this.stripImgTokens(val, cur.explanationImages);
+          cur.explanation = this.stripImgTokens(rich, cur.explanationImages);
         else if (key === 'BACAAN' || key === 'STIMULUS' || key === 'WACANA')
-          cur.stimulus = namedStimuli.get(val.trim()) ?? val;
-        else if (key === 'SOAL') cur.content = this.stripImgTokens(val, cur.contentImages);
+          cur.stimulus = namedStimuli.get(valPlain) ?? rich;
+        else if (key === 'SOAL') cur.content = this.stripImgTokens(rich, cur.contentImages);
         else cur.content = cur.content ? `${cur.content}\n${this.stripImgTokens(line, cur.contentImages)}` : this.stripImgTokens(line, cur.contentImages);
         continue;
       }
-      const opt = line.match(/^([A-E])\s*[.)]\s*(.*)$/);
+      const opt = this.splitOptionRich(line);
       if (opt) {
-        const idx = OPTION_LETTERS.indexOf(opt[1]);
-        cur.options[idx] = this.stripImgTokens(opt[2].trim(), this.optImages(cur, idx));
+        cur.options[opt.idx] = this.stripImgTokens(opt.valueRaw, this.optImages(cur, opt.idx));
         continue;
       }
       // Baris lanjutan isi soal.
@@ -1590,6 +1717,19 @@ export class QuestionsImportService {
         }
       }
     }
+
+    // Ringkasan parse selalu tercatat di log server (dry-run maupun commit) —
+    // bug parser tidak memunculkan exception, jadi tanpa ringkasan ini kasus
+    // "parsed 1 padahal file 20 soal" tak pernah terlihat di log produksi.
+    const invalid = results.filter((r) => !r.ok).length;
+    const duplicates = results.filter((r) => r.duplicate).length;
+    new Logger('QuestionsImport').log(
+      `import ${refs.dryRun ? 'PREVIEW' : 'COMMIT'} file="${file.originalname}" ` +
+        `(${Math.round(file.buffer.length / 1024)} KB) ` +
+        `parsed=${rows.length} valid=${valid.length} invalid=${invalid} ` +
+        `duplicate=${duplicates} created=${created} updated=${updated} ` +
+        `actor=${actor.id}`,
+    );
 
     return {
       parsed: rows.length,

@@ -1,5 +1,6 @@
 import { BadRequestException, Body, Controller, Delete, Get, Param, Patch, Post, Query, Req, Res, UploadedFile, UseGuards, UseInterceptors } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
+import { createHash } from 'crypto';
 import type { Request, Response } from 'express';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { CurrentUser } from '../auth/current-user.decorator';
@@ -90,8 +91,17 @@ export class QuestionsController {
         entityId: file?.originalname ?? 'import',
         newData: {
           file: file?.originalname,
+          fileSize: file?.size,
+          // Hash isi file — membedakan import ulang file yang sama persis vs
+          // file berbeda dengan nama sama (kasus audit produksi Des 2026).
+          fileSha256: file?.buffer
+            ? createHash('sha256').update(file.buffer).digest('hex').slice(0, 16)
+            : undefined,
           parsed: result.parsed,
           created: result.created,
+          updated: result.updated,
+          invalid: result.rows.filter((r) => !r.ok).length,
+          duplicates: result.rows.filter((r) => r.duplicate).length,
           levelId,
           subjectId,
           category,
