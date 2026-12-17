@@ -27,6 +27,7 @@ import {
 	AnswerRecapTable,
 	QuestionAnalysisPanel,
 	ScoreRecapTable,
+	stripHtml,
 	type AnswerRecapData,
 	type QuestionAnalytics,
 	type ScoreRecapData,
@@ -429,7 +430,7 @@ export function AdminAcademicAnalytics() {
                       >
                         <td className="px-3 py-2.5 tabular-nums">{index + 1}</td>
                         <td className="max-w-md px-3 py-2.5">
-                          <p className="truncate font-medium">{question.questionContent}</p>
+                          <p className="truncate font-medium">{stripHtml(question.questionContent)}</p>
                         </td>
                         <td className="px-3 py-2.5 text-xs text-muted-foreground">{question.questionType}</td>
                         <td className="px-3 py-2.5 tabular-nums">{question.totalAttempts}</td>
@@ -484,7 +485,7 @@ export function AdminAcademicAnalytics() {
                                         <Badge variant={option.isCorrect ? "default" : "outline"}>
                                           {option.isCorrect ? "✓" : "✗"}
                                         </Badge>
-                                        <span className="truncate">{option.optionContent}</span>
+                                        <span className="truncate">{stripHtml(option.optionContent)}</span>
                                       </div>
                                       <div className="flex shrink-0 items-center gap-2 tabular-nums">
                                         <span className="text-muted-foreground">{option.selectedCount}x</span>

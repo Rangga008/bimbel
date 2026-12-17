@@ -180,6 +180,7 @@ export interface ExamAttemptItem {
     points: number | null;
     answerKey?: string | null;
     explanation?: string | null;
+    explanationImageUrl?: string | null;
     options: {
       id: string;
       content: string;

@@ -490,7 +490,7 @@ export function LatsolPlayer({ packageId, onBack }: { packageId: string; onBack:
                       {feedback.question.explanationImageUrl && (
                         // eslint-disable-next-line @next/next/no-img-element
                         <img
-                          src={feedback.question.explanationImageUrl}
+                          src={resolveAssetUrl(feedback.question.explanationImageUrl)}
                           alt="Gambar pembahasan"
                           className="mt-2 max-h-64 rounded-md border object-contain"
                         />

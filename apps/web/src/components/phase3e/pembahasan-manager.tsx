@@ -133,7 +133,7 @@ function QuestionAnswerKey({ question }: { question: Question }) {
             {question.explanationImageUrl && (
               // eslint-disable-next-line @next/next/no-img-element
               <img
-                src={question.explanationImageUrl}
+                src={resolveAssetUrl(question.explanationImageUrl)}
                 alt="Gambar pembahasan"
                 className="mt-2 max-h-80 rounded-md border object-contain"
               />

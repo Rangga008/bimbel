@@ -1312,7 +1312,29 @@ export function ExamTaker({ attemptId }: ExamTakerProps) {
                 </CardHeader>
                 <CardContent className="space-y-3 text-sm">
                   <div className="prose prose-sm max-w-none">
+                    {(question.stimulus || question.stimulusImageUrl) && (
+                      <div className="rounded-md border bg-muted/40 p-3 text-sm space-y-1">
+                        <p className="text-[11px] font-semibold uppercase text-muted-foreground">Bacaan</p>
+                        {question.stimulus && <MathContent text={question.stimulus} />}
+                        {question.stimulusImageUrl && (
+                          // eslint-disable-next-line @next/next/no-img-element
+                          <img
+                            src={resolveAssetUrl(question.stimulusImageUrl)}
+                            alt="Gambar bacaan"
+                            className="max-w-full max-h-64 w-auto rounded border object-contain"
+                          />
+                        )}
+                      </div>
+                    )}
                     <MathContent text={question.content} />
+                    {question.imageUrl && (
+                      // eslint-disable-next-line @next/next/no-img-element
+                      <img
+                        src={resolveAssetUrl(question.imageUrl)}
+                        alt="Gambar soal"
+                        className="max-w-full h-auto rounded-lg"
+                      />
+                    )}
                   </div>
 
                   {question.type === 'TRUE_FALSE_COMPLEX' && question.options.length > 0 && (
@@ -1390,10 +1412,18 @@ export function ExamTaker({ attemptId }: ExamTakerProps) {
                       <p className="font-medium">{question.answerKey}</p>
                     </div>
                   )}
-                  {question.explanation && (
+                  {(question.explanation || question.explanationImageUrl) && (
                     <div className="bg-brand-blue-50 p-3 rounded-lg">
                       <p className="text-muted-foreground mb-1">Pembahasan:</p>
-                      <MathContent text={question.explanation} />
+                      {question.explanation && <MathContent text={question.explanation} />}
+                      {question.explanationImageUrl && (
+                        // eslint-disable-next-line @next/next/no-img-element
+                        <img
+                          src={resolveAssetUrl(question.explanationImageUrl)}
+                          alt="Gambar pembahasan"
+                          className="mt-2 max-w-full max-h-72 w-auto rounded-md border object-contain"
+                        />
+                      )}
                     </div>
                   )}
                 </CardContent>

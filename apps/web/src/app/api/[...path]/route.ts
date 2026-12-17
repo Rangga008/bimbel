@@ -54,6 +54,16 @@ async function proxy(
 	const clientIp = xff?.split(",").pop()?.trim();
 	if (clientIp) headers.set("x-forwarded-for", clientIp);
 
+	// Teruskan host+proto publik asli — API membutuhkannya untuk membangun
+	// URL absolut yang dibaca browser (mis. <base href> dokumen cetak supaya
+	// gambar /api/media/… resolve). Header `host` sendiri tetap internal
+	// (API_INTERNAL_URL) sehingga tanpa ini origin publik tak pernah sampai.
+	headers.set("x-forwarded-host", req.headers.get("host") ?? "");
+	headers.set(
+		"x-forwarded-proto",
+		req.nextUrl.protocol.replace(/:$/, "") || "https",
+	);
+
 	const hasBody = req.method !== "GET" && req.method !== "HEAD";
 	const upstream = await fetch(target, {
 		method: req.method,

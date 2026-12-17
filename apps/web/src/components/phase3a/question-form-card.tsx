@@ -9,7 +9,7 @@ import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
 import { RichTextInput } from '@/components/shared/rich-text-input';
 import { StimulusBankPicker } from '@/components/shared/stimulus-bank-picker';
-import { apiFetch } from '@/lib/api-client';
+import { apiFetch, resolveAssetUrl } from '@/lib/api-client';
 import type { LevelItem, ProgramItem, SubjectItem } from '@/lib/phase3a-types';
 import { QUESTION_TYPES, DIFFICULTY_LEVELS } from '@/lib/phase3a-types';
 import { categoryOptions, sortLevels, tingkatCode } from '@/lib/content-taxonomy';
@@ -411,7 +411,7 @@ export function QuestionFormCard({
                     <div className="relative inline-flex items-center gap-2">
                       {/* eslint-disable-next-line @next/next/no-img-element */}
                       <img
-                        src={opt.imageUrl}
+                        src={resolveAssetUrl(opt.imageUrl)}
                         alt={`Gambar opsi ${idx + 1}`}
                         className="h-16 max-w-[200px] rounded border object-contain"
                       />

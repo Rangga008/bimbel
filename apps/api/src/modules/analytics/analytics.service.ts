@@ -53,6 +53,133 @@ function richTextInline(s: string): string {
 }
 
 /**
+ * Renderer HTML whitelist untuk konten kaya (editor TipTap / import Word).
+ * Tag format diteruskan sebagai tag sejenis tanpa atribut; <p>/<div>/<br>
+ * menjadi pemisah baris; tag tak dikenal dibuka-bungkus (isi tetap tampil);
+ * SEMUA teks di-escape — aman dari injeksi markup. KaTeX tetap dirender
+ * di dalam node teks.
+ */
+const PRINT_TAG_MAP: Record<string, string> = {
+  b: 'strong', strong: 'strong',
+  i: 'em', em: 'em',
+  u: 'u', ins: 'u',
+  s: 's', strike: 's', del: 's',
+  sub: 'sub', sup: 'sup',
+};
+
+function decodeEntities(s: string): string {
+  return s
+    .replace(/&#(\d+);/g, (_, n) => String.fromCodePoint(Number(n)))
+    .replace(/&#x([0-9a-f]+);/gi, (_, n) => String.fromCodePoint(parseInt(n, 16)))
+    .replace(/&nbsp;/g, ' ')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;|&apos;/g, "'")
+    .replace(/&amp;/g, '&');
+}
+
+/** true bila teks mengandung tag HTML (bukan sekadar entity). */
+function hasHtmlTags(s: string): boolean {
+  return /<\/?[a-zA-Z][^>]*>/.test(s);
+}
+
+/**
+ * Konten ber-HTML → HTML cetak aman. Tokenizer sederhana: pisah tag vs teks,
+ * bangun ulang hanya dari whitelist. KaTeX `$…$` diproses per node teks —
+ * rumus yang melintasi tag (praktik tidak lazim) tidak dirender, sama seperti
+ * MathContent di web.
+ */
+export function richHtmlContent(s: string): string {
+  let out = '';
+  // Stack tag inline terbuka — ditutup berurutan di akhir / batas blok.
+  const open: string[] = [];
+  const closeOpen = (upto?: string) => {
+    while (open.length) {
+      const top = open[open.length - 1];
+      out += `</${top}>`;
+      open.pop();
+      if (upto && top === upto) break;
+    }
+  };
+  let inList = 0;
+  const tokenRe = /<\/?[a-zA-Z][^>]*>|[^<]+|</g;
+  let m: RegExpExecArray | null;
+  let pendingBreak = false;
+  const flushBreak = () => {
+    if (pendingBreak && out) {
+      out += '<br>';
+    }
+    pendingBreak = false;
+  };
+  // Mode telan: isi <script>/<style> dibuang utuh — bukan sekadar tagnya.
+  let swallowing: string | null = null;
+  while ((m = tokenRe.exec(s)) !== null) {
+    const tok = m[0];
+    if (swallowing) {
+      if (tok.startsWith('</') && tok.slice(2, -1).trim().toLowerCase().split(/\s/)[0] === swallowing)
+        swallowing = null;
+      continue;
+    }
+    if (tok.startsWith('</')) {
+      const tag = tok.slice(2, -1).trim().toLowerCase().split(/\s/)[0];
+      const mapped = PRINT_TAG_MAP[tag];
+      if (mapped && open.includes(mapped)) closeOpen(mapped);
+      else if ((tag === 'p' || tag === 'div') && !inList) {
+        closeOpen();
+        pendingBreak = true;
+      } else if ((tag === 'ul' || tag === 'ol') && inList) {
+        closeOpen();
+        out += tag === 'ul' ? '</ul>' : '</ol>';
+        inList--;
+      } else if (tag === 'li') {
+        closeOpen();
+        out += '</li>';
+      }
+      continue;
+    }
+    if (tok.startsWith('<') && tok.length > 1 && tok !== '<') {
+      const isClose = false;
+      const inner = tok.slice(1, tok.endsWith('/>') ? -2 : -1);
+      const tag = inner.trim().toLowerCase().split(/\s/)[0];
+      if (tag === 'br') {
+        closeOpen();
+        pendingBreak = true;
+      } else if (tag === 'p' || tag === 'div') {
+        closeOpen();
+        pendingBreak = true;
+      } else if (tag === 'ul' || tag === 'ol') {
+        closeOpen();
+        flushBreak();
+        out += tag === 'ul' ? '<ul style="margin:2px 0 2px 18px;list-style:disc">' : '<ol style="margin:2px 0 2px 18px;list-style:decimal">';
+        inList++;
+      } else if (tag === 'li') {
+        closeOpen();
+        out += '<li>';
+      } else if (tag === 'script' || tag === 'style') {
+        swallowing = tag;
+      } else if (PRINT_TAG_MAP[tag] && !isClose) {
+        flushBreak();
+        const mapped = PRINT_TAG_MAP[tag];
+        out += `<${mapped}>`;
+        open.push(mapped);
+      }
+      // Tag lain (span/font/img/dll) dibuang — isinya tetap tampil sebagai teks.
+      continue;
+    }
+    // Node teks — decode entity lalu render inline aman (escape ulang di dalam).
+    flushBreak();
+    out += richTextInline(decodeEntities(tok));
+  }
+  closeOpen();
+  while (inList > 0) {
+    out += '</ul>';
+    inList--;
+  }
+  return out;
+}
+
+/**
  * Teks soal/opsi → HTML cetak: blok `[TABEL]…[/TABEL]` (hasil import Word)
  * jadi <table> asli; teks lain di-escape, newline jadi <br>, dan rumus
  * KaTeX `$…$`/`$$…$$` dirender (bukan tampil mentah).
@@ -62,7 +189,7 @@ function richText(s: unknown): string {
     .split(/(\[TABEL\][\s\S]*?\[\/TABEL\])/g)
     .map((part) => {
       const m = part.match(/^\[TABEL\]\s*\n([\s\S]*?)\n?\s*\[\/TABEL\]$/);
-      if (!m) return richTextInline(part);
+      if (!m) return hasHtmlTags(part) ? richHtmlContent(part) : richTextInline(part);
       const rows = m[1]
         .split('\n')
         .map((l) => l.split('|').map((c) => c.trim()))
@@ -1269,11 +1396,12 @@ table.dt{border-collapse:collapse;font-size:11px;margin:4px 0}
     ]);
     const company = (companyRow?.value ?? {}) as Record<string, unknown>;
     const branding = (brandingRow?.value ?? {}) as Record<string, unknown>;
-    // branding.appUrl prioritas; bila kosong pakai origin request (host API
-    // yang dipakai admin saat mencetak) supaya <img src="/api/media/…">
-    // tetap resolve saat dokumen dibuka lewat blob/object URL.
+    // Origin request prioritas — host yang BENAR-BENAR dipakai admin saat
+    // mencetak, dan /api memang diproxy same-origin di situ, jadi media
+    // pasti resolve. branding.appUrl hanya cadangan bila origin tak tersedia
+    // (nilainya bisa kedaluwarsa/salah isi — mis. pernah terisi tautan wa.me).
     const appUrl = (
-      ((branding.appUrl as string) || '') || (origin ?? '')
+      (origin ?? '') || ((branding.appUrl as string) || '')
     ).replace(/\/+$/, '');
     const name =
       (company.name as string) || (branding.appName as string) || 'Bimbel GFS';
@@ -1894,9 +2022,9 @@ td,th{padding:2px 4px;font-size:10px}`,
     const tagline = (branding.tagline as string) || '';
     // Media path relatif (/api/media/…) dijadikan absolut — dokumen ini dibuka
     // lewat blob object URL, jadi path relatif tidak akan resolve.
-    // branding.appUrl prioritas; bila kosong pakai origin request (host API).
+    // Origin request prioritas (sama seperti printAssets) — appUrl cadangan.
     const appUrl = (
-      ((branding.appUrl as string) || '') || (origin ?? '')
+      (origin ?? '') || ((branding.appUrl as string) || '')
     ).replace(/\/+$/, '');
     const absUrl = (u: string) =>
       u.startsWith('/api/') && appUrl ? `${appUrl}${u}` : u;

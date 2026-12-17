@@ -271,13 +271,14 @@ export class ExamAttemptsService {
               id: true,
               type: true,
               stimulus: true,
-                stimulusImageUrl: true,
+              stimulusImageUrl: true,
               content: true,
               imageUrl: true,
               points: true,
               // Fase 3d anti-leak: kunci/pembahasan hanya setelah hasil dirilis
               answerKey: reveal,
               explanation: reveal,
+              explanationImageUrl: reveal,
               options: {
                 orderBy: { sortOrder: 'asc' },
                 select: {
