@@ -232,7 +232,7 @@ export class AnalyticsService {
    * Get per-question analytics for a specific question
    * Includes: attempt count, accuracy, option distribution, response time
    */
-  async getQuestionAnalytics(questionId: string) {
+  async getQuestionAnalytics(questionId: string, examId?: string) {
     const question = await this.prisma.question.findUnique({
       where: { id: questionId },
       include: { options: { orderBy: { sortOrder: 'asc' } } },
@@ -242,9 +242,17 @@ export class AnalyticsService {
       throw new NotFoundException('Question not found');
     }
 
-    // Get all answers for this question from exam attempts
+    // Jawaban HARUS discope ke ujian yang sedang dianalisis bila examId
+    // diberikan — soal bank dipakai lintas ujian, dan tanpa scope ini
+    // statistik "attempt/akurasi" ujian A membocorkan jawaban ujian B
+    // (bug produksi: analisis tampak terisi padahal ujiannya 0 peserta).
+    // Status SUBMITTED agar konsisten dengan rekap nilai — jawaban zombie
+    // IN_PROGRESS tidak ikut mengembangkan angka.
     const answers = await this.prisma.examAnswer.findMany({
-      where: { questionId },
+      where: {
+        questionId,
+        ...(examId ? { attempt: { examId, status: 'SUBMITTED' } } : {}),
+      },
       include: {
         attempt: {
           select: {
@@ -360,7 +368,7 @@ export class AnalyticsService {
 
     const analytics = await Promise.all(
       exam.items.map(async (item) => {
-        return this.getQuestionAnalytics(item.questionId);
+        return this.getQuestionAnalytics(item.questionId, examId);
       }),
     );
 
