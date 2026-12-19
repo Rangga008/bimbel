@@ -237,21 +237,18 @@ export class TutorScopeService {
    */
   studentContentWhere(scope: StudentScope, opts?: { group?: boolean }) {
     const withGroup = opts?.group !== false;
+    // Per dimensi yang dideklarasikan konten: null berarti terbuka untuk
+    // semua, terisi berarti harus ada di scope siswa. Konten umum (semua null)
+    // lolos secara alami. Program tidak boleh menjadi pintu belakang karena
+    // satu program dipakai lintas jenjang.
     return {
-      OR: [
-        { programId: { in: scope.programIds } },
-        { levelId: { in: scope.levelIds } },
-        ...(withGroup ? [{ groupId: { in: scope.groupIds } }] : []),
-        { subjectId: { in: scope.subjectIds } },
-        // Konten umum — tidak menargetkan jenjang/mapel/kelompok tertentu.
-        {
-          AND: [
-            { programId: null },
-            { levelId: null },
-            ...(withGroup ? [{ groupId: null }] : []),
-            { subjectId: null },
-          ],
-        },
+      AND: [
+        { OR: [{ programId: null }, { programId: { in: scope.programIds } }] },
+        { OR: [{ levelId: null }, { levelId: { in: scope.levelIds } }] },
+        ...(withGroup
+          ? [{ OR: [{ groupId: null }, { groupId: { in: scope.groupIds } }] }]
+          : []),
+        { OR: [{ subjectId: null }, { subjectId: { in: scope.subjectIds } }] },
       ],
     };
   }
@@ -269,11 +266,15 @@ export class TutorScopeService {
     const targeted =
       !!refs.programId || !!refs.levelId || !!refs.groupId || !!refs.subjectId;
     if (!targeted) return; // konten umum
+    // SETIAP dimensi yang dideklarasikan konten harus ada di scope siswa —
+    // bukan cukup satu. Program (mis. "Kelas Reguler") dipakai lintas jenjang,
+    // jadi kecocokan program saja tidak boleh membuka konten yang juga
+    // menyebut jenjang/mapel di luar jangkauan siswa.
     const inScope =
-      (!!refs.programId && scope.programIds.includes(refs.programId)) ||
-      (!!refs.levelId && scope.levelIds.includes(refs.levelId)) ||
-      (!!refs.groupId && scope.groupIds.includes(refs.groupId)) ||
-      (!!refs.subjectId && scope.subjectIds.includes(refs.subjectId));
+      (!refs.programId || scope.programIds.includes(refs.programId)) &&
+      (!refs.levelId || scope.levelIds.includes(refs.levelId)) &&
+      (!refs.groupId || scope.groupIds.includes(refs.groupId)) &&
+      (!refs.subjectId || scope.subjectIds.includes(refs.subjectId));
     if (!inScope) {
       throw new ForbiddenException(
         'Konten ini di luar jenjang/mapel yang Anda ikuti.',

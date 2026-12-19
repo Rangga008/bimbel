@@ -64,13 +64,24 @@ async function tryRefreshSession(): Promise<boolean> {
 	if (!refreshPromise) {
 		refreshPromise = (async () => {
 			try {
-				const res = await rawRequest("/auth/refresh", {
+				// 429 (rate limit) bersifat sementara — saat ujian serentak satu
+				// WiFi, puluhan siswa berebut kuota refresh dalam menit yang sama.
+				// Coba ulang sekali setelah jeda acak kecil supaya tidak serempak.
+				let res = await rawRequest("/auth/refresh", {
 					method: "POST",
 					auth: false,
 					// Batasi supaya bootstrap sesi tidak menggantung halaman
 					// terproteksi selamanya bila API lambat/tidak terjangkau.
 					signal: AbortSignal.timeout(15_000),
 				});
+				if (res.status === 429) {
+					await new Promise((r) => setTimeout(r, 800 + Math.random() * 1500));
+					res = await rawRequest("/auth/refresh", {
+						method: "POST",
+						auth: false,
+						signal: AbortSignal.timeout(15_000),
+					});
+				}
 				// Refresh gagal permanen (cookie hilang/kedaluwarsa/direvoke):
 				// bersihkan sesi lokal supaya tidak retry tanpa henti (badai 401).
 				if (res.status === 400 || res.status === 401 || res.status === 403) {

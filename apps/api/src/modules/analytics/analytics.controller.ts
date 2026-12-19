@@ -214,8 +214,11 @@ export class AnalyticsController {
   /** Siswa yang diampu tutor — pemilih siswa di halaman laporan tutor. */
   @Get('my-students')
   @RequirePermissions(PERMISSION_CODES.ANALYTICS_TUTOR_GROUP_VIEW)
-  myStudents(@CurrentUser() user: AuthenticatedUser) {
-    return this.analytics.myStudents(user);
+  myStudents(
+    @CurrentUser() user: AuthenticatedUser,
+    @Query('groupId') groupId?: string,
+  ) {
+    return this.analytics.myStudents(user, groupId);
   }
 
   @Get('student/:studentId/report-exams')
@@ -340,6 +343,83 @@ export class AnalyticsController {
     res.send(await this.analytics.renderLearningReportHtml(report, this.reqOrigin(req)));
   }
 
+  // ---------------------------------------------------------------------
+  // Rekap SELURUH ujian siswa — tabel kebawah semua ujian yang pernah
+  // dikerjakan (tanpa pilih tipe), untuk halaman laporan hasil belajar.
+  // ---------------------------------------------------------------------
+
+  @Get('student/:studentId/exam-recap')
+  @RequireAnyPermissions(
+    PERMISSION_CODES.ANALYTICS_STUDENT_PERFORMANCE_VIEW,
+    PERMISSION_CODES.ANALYTICS_TUTOR_GROUP_VIEW,
+  )
+  async getStudentExamRecap(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('studentId') studentId: string,
+  ) {
+    await this.analytics.assertStudentPerformanceAccess(user, studentId);
+    return this.analytics.getStudentExamRecap(studentId);
+  }
+
+  @Get('student/:studentId/exam-recap/print')
+  @RequireAnyPermissions(
+    PERMISSION_CODES.ANALYTICS_STUDENT_PERFORMANCE_VIEW,
+    PERMISSION_CODES.ANALYTICS_TUTOR_GROUP_VIEW,
+  )
+  async printStudentExamRecap(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('studentId') studentId: string,
+    @Req() req: Request,
+    @Res({ passthrough: true }) res: Response,
+  ) {
+    await this.analytics.assertStudentPerformanceAccess(user, studentId);
+    const recap = await this.analytics.getStudentExamRecap(studentId);
+    res.set({ 'Content-Type': 'text/html; charset=utf-8' });
+    res.send(await this.analytics.renderExamRecapHtml(recap, this.reqOrigin(req)));
+  }
+
+  /** Rekap seluruh ujian anak — ortu (scope lewat parentStudents). */
+  @Get('parent/child/:studentId/exam-recap')
+  @RequirePermissions(PERMISSION_CODES.ANALYTICS_PARENT_CHILD_VIEW)
+  async getChildExamRecap(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('studentId') studentId: string,
+  ) {
+    return this.analytics.getChildExamRecap(user.id, studentId);
+  }
+
+  @Get('parent/child/:studentId/exam-recap/print')
+  @RequirePermissions(PERMISSION_CODES.ANALYTICS_PARENT_CHILD_VIEW)
+  async printChildExamRecap(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('studentId') studentId: string,
+    @Req() req: Request,
+    @Res({ passthrough: true }) res: Response,
+  ) {
+    const recap = await this.analytics.getChildExamRecap(user.id, studentId);
+    res.set({ 'Content-Type': 'text/html; charset=utf-8' });
+    res.send(await this.analytics.renderExamRecapHtml(recap, this.reqOrigin(req)));
+  }
+
+  /** Rekap seluruh ujian mandiri — siswa (data sendiri). */
+  @Get('my-exam-recap')
+  @RequirePermissions(PERMISSION_CODES.ANALYTICS_MY_PERFORMANCE_VIEW)
+  async getMyExamRecap(@CurrentUser() user: AuthenticatedUser) {
+    return this.analytics.getMyExamRecap(user.id);
+  }
+
+  @Get('my-exam-recap/print')
+  @RequirePermissions(PERMISSION_CODES.ANALYTICS_MY_PERFORMANCE_VIEW)
+  async printMyExamRecap(
+    @CurrentUser() user: AuthenticatedUser,
+    @Req() req: Request,
+    @Res({ passthrough: true }) res: Response,
+  ) {
+    const recap = await this.analytics.getMyExamRecap(user.id);
+    res.set({ 'Content-Type': 'text/html; charset=utf-8' });
+    res.send(await this.analytics.renderExamRecapHtml(recap, this.reqOrigin(req)));
+  }
+
   /**
    * Laporan bulanan anak (kehadiran + nilai ujian + latsol + poin).
    * Access: Parent (own children only). period=YYYY-MM, default bulan berjalan.
@@ -377,7 +457,7 @@ export class AnalyticsController {
     @CurrentUser() user: AuthenticatedUser,
     @Param('groupId') groupId: string,
   ) {
-    return this.analytics.getTutorGroupAnalytics(user.id, groupId);
+    return this.analytics.getTutorGroupAnalytics(user, groupId);
   }
 
   /**

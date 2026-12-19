@@ -275,7 +275,12 @@ export class AuthController {
 
   @Post('refresh')
   @HttpCode(HttpStatus.OK)
-  @Throttle({ default: { limit: 20, ttl: 60_000 } })
+  // Limit 300/menit per IP (bukan 20): refresh adalah endpoint rotasi —
+  // butuh token valid yang belum kedaluwarsa, jadi nilai brute-force-nya rendah.
+  // Sebaliknya skenario sah memang masif: puluhan siswa ujian serentak di satu
+  // WiFi bimbel (1 IP publik) dan token akses 15 menit kedaluwarsa hampir
+  // berbarengan. 20/menit pernah menendang siswa massal di tengah ujian.
+  @Throttle({ default: { limit: 300, ttl: 60_000 } })
   async refresh(
     @Req() req: Request,
     @Res({ passthrough: true }) res: Response,

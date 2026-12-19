@@ -37,6 +37,28 @@ interface ReportExam {
 	scheduledStartAt: string;
 }
 
+interface GroupOption {
+	id: string;
+	name: string;
+}
+
+interface ExamRecapRow {
+	examId: string;
+	title: string;
+	categoryLabel: string;
+	date: string;
+	score: number;
+	maxScore: number;
+	percentage: number;
+}
+
+interface ExamRecap {
+	student: { name: string };
+	rows: ExamRecapRow[];
+	examCount: number;
+	avgPercentage: number | null;
+}
+
 function fmtDateShort(iso: string) {
 	const d = new Date(iso);
 	return Number.isNaN(d.getTime())
@@ -63,6 +85,7 @@ export function LearningReportPage({
 }: {
 	audience: "self" | "parent" | "staff" | "tutor";
 }) {
+	const [groupId, setGroupId] = useState("");
 	const [studentId, setStudentId] = useState("");
 	const [category, setCategory] = useState("");
 	const [basic, setBasic] = useState("");
@@ -78,19 +101,43 @@ export function LearningReportPage({
 	});
 	const cats = (catsQ.data ?? []).filter((c) => c.isActive !== false);
 
+	// Kelompok — kaskade pemilih siswa. /groups sudah auto-scope untuk tutor
+	// (hanya kelompok yang dia ampu), jadi satu endpoint cukup untuk semua.
+	const groupsQ = useQuery({
+		queryKey: ["learning-report-groups", audience],
+		queryFn: () => apiFetch<GroupOption[]>("/groups"),
+		enabled: audience === "staff" || audience === "tutor",
+	});
+	const groups = groupsQ.data ?? [];
+
 	const studentsQ = useQuery({
-		queryKey: ["learning-report-students", audience],
+		queryKey: ["learning-report-students", audience, groupId],
 		queryFn: () =>
 			apiFetch<StudentOption[]>(
 				audience === "parent"
 					? "/me/children"
 					: audience === "tutor"
-						? "/analytics/my-students"
-						: "/students",
+						? `/analytics/my-students${groupId ? `?groupId=${groupId}` : ""}`
+						: `/students${groupId ? `?groupId=${groupId}` : ""}`,
 			),
 		enabled: audience !== "self",
 	});
 	const students = studentsQ.data ?? [];
+
+	// Rekap seluruh ujian — tampil otomatis begitu siswa dipilih.
+	const recapQ = useQuery({
+		queryKey: ["exam-recap", audience, studentId],
+		queryFn: () =>
+			apiFetch<ExamRecap>(
+				audience === "self"
+					? "/analytics/my-exam-recap"
+					: audience === "parent"
+						? `/analytics/parent/child/${studentId}/exam-recap`
+						: `/analytics/student/${studentId}/exam-recap`,
+			),
+		enabled: audience === "self" || !!studentId,
+	});
+	const recap = recapQ.data ?? null;
 
 	// Ujian yang pernah dikerjakan — untuk checkbox "ujian yang disertakan".
 	const examsQ = useQuery({
@@ -154,6 +201,23 @@ export function LearningReportPage({
 		}
 	}
 
+	async function handlePrintRecap() {
+		const ep =
+			audience === "self"
+				? "/analytics/my-exam-recap/print"
+				: audience === "parent"
+					? `/analytics/parent/child/${studentId}/exam-recap/print`
+					: `/analytics/student/${studentId}/exam-recap/print`;
+		try {
+			const blob = await apiFetchBlob(ep);
+			// Buka di tab baru — dokumen punya auto-print, dialog cetak
+			// langsung muncul di sana.
+			window.open(URL.createObjectURL(blob), "_blank");
+		} catch (e) {
+			toast.error(e instanceof ApiError ? e.message : "Gagal memuat cetakan rekap.");
+		}
+	}
+
 	return (
 		<Card>
 			<CardHeader>
@@ -169,7 +233,25 @@ export function LearningReportPage({
 				</CardDescription>
 			</CardHeader>
 			<CardContent className="flex flex-col gap-4">
-				<div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+				<div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+					{audience === "staff" || audience === "tutor" ? (
+						<div className="grid gap-1.5">
+							<Label htmlFor="lrp-group">Kelompok</Label>
+							<ComboboxField
+								id="lrp-group"
+								value={groupId}
+								onChange={(v) => {
+									setGroupId(v);
+									// Siswa terpilih belum tentu anggota kelompok baru — reset.
+									setStudentId("");
+									setExcluded(new Set());
+								}}
+								options={groups.map((g) => ({ value: g.id, label: g.name }))}
+								placeholder={groupsQ.isLoading ? "Memuat…" : "— Semua kelompok —"}
+								emptyText="Tidak ada kelompok bernama itu."
+							/>
+						</div>
+					) : null}
 					{audience !== "self" ? (
 						<div className="grid gap-1.5">
 							<Label htmlFor="lrp-student">
@@ -216,6 +298,87 @@ export function LearningReportPage({
 						/>
 					</div>
 				</div>
+
+				{(audience === "self" || studentId) && (
+					<div className="grid gap-2 rounded-md border p-3">
+						<div className="flex flex-wrap items-center justify-between gap-2">
+							<Label className="text-sm font-semibold">
+								Rekap Seluruh Ujian
+								{recap ? (
+									<span className="ml-2 font-normal text-muted-foreground">
+										{recap.examCount} ujian selesai
+									</span>
+								) : null}
+							</Label>
+							{recap && recap.rows.length > 0 ? (
+								<Button
+									variant="outline"
+									size="sm"
+									onClick={handlePrintRecap}
+								>
+									<Printer className="mr-1.5 size-4" />
+									Cetak Rekap
+								</Button>
+							) : null}
+						</div>
+						{recapQ.isLoading ? (
+							<p className="text-sm text-muted-foreground">Memuat rekap ujian…</p>
+						) : recapQ.isError ? (
+							<p className="text-sm text-muted-foreground">Gagal memuat rekap ujian.</p>
+						) : !recap || recap.rows.length === 0 ? (
+							<p className="text-sm text-muted-foreground">
+								Belum ada ujian yang selesai dikerjakan.
+							</p>
+						) : (
+							<div className="overflow-x-auto rounded-md border">
+								<table className="w-full text-sm">
+									<thead>
+										<tr className="border-b bg-muted/50 text-left">
+											<th className="px-3 py-2 font-medium">No</th>
+											<th className="px-3 py-2 font-medium">Nama Ujian</th>
+											<th className="px-3 py-2 font-medium">Tanggal</th>
+											<th className="px-3 py-2 font-medium">Tipe</th>
+											<th className="px-3 py-2 text-center font-medium">Nilai</th>
+											<th className="px-3 py-2 text-center font-medium">Maks</th>
+											<th className="px-3 py-2 text-center font-medium">%</th>
+										</tr>
+									</thead>
+									<tbody>
+										{recap.rows.map((r, i) => (
+											<tr key={r.examId} className="border-b last:border-0">
+												<td className="px-3 py-2 text-muted-foreground">{i + 1}</td>
+												<td className="px-3 py-2">{r.title}</td>
+												<td className="px-3 py-2 whitespace-nowrap text-muted-foreground">
+													{fmtDateShort(r.date)}
+												</td>
+												<td className="px-3 py-2 whitespace-nowrap">
+													<Badge variant="outline">{r.categoryLabel}</Badge>
+												</td>
+												<td className="px-3 py-2 text-center tabular-nums">{r.score}</td>
+												<td className="px-3 py-2 text-center tabular-nums text-muted-foreground">
+													{r.maxScore}
+												</td>
+												<td className="px-3 py-2 text-center font-medium tabular-nums">
+													{r.percentage}
+												</td>
+											</tr>
+										))}
+									</tbody>
+									<tfoot>
+										<tr className="bg-brand-blue-50 font-medium">
+											<td colSpan={6} className="px-3 py-2">
+												Rata-rata persentase ({recap.examCount} ujian)
+											</td>
+											<td className="px-3 py-2 text-center tabular-nums">
+												{recap.avgPercentage ?? "-"}
+											</td>
+										</tr>
+									</tfoot>
+								</table>
+							</div>
+						)}
+					</div>
+				)}
 
 				{category ? (
 					<div className="grid gap-2">

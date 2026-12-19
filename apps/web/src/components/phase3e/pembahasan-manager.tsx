@@ -9,6 +9,7 @@ import { Badge } from '@/components/ui/badge';
 import { Skeleton } from '@/components/ui/skeleton';
 import { apiFetch, ApiError, resolveAssetUrl } from '@/lib/api-client';
 import { MathContent } from '@/components/shared/math-content';
+import { ScribbleBoard } from '@/components/shared/scribble-board';
 import { applyDrill, categoryLabel, drillDone } from '@/lib/content-taxonomy';
 import {
   ContentDrilldown,
@@ -269,6 +270,7 @@ export function PembahasanManager() {
             </Button>
           </div>
         </div>
+        <ScribbleBoard itemKey={sessionIndex} />
       </div>
     );
   }

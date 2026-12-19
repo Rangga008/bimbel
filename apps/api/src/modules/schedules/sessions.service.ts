@@ -8,6 +8,7 @@ import {
 import { PrismaService } from '../../common/prisma/prisma.service';
 import { TutorScopeService } from '../../common/tutor-scope/tutor-scope.service';
 import { AuthenticatedUser } from '../auth/types/authenticated-user.type';
+import { PERMISSION_CODES } from '../rbac/permissions.constants';
 import { NotificationEventsService } from '../notifications/notification-events.service';
 import { ConflictService } from './conflict.service';
 import { SettingsService } from '../settings/settings.service';
@@ -41,6 +42,12 @@ export class SessionsService {
   private async familyScope(
     actor: AuthenticatedUser,
   ): Promise<{ groupIds: string[]; studentIds: string[] } | null> {
+    // Akun multi-peran yang juga staf/admin (punya people.view) tidak boleh
+    // ikut terfilter scope keluarga — hak akses operasionalnya lebih luas.
+    // Tanpa guard ini akun admin yang kebetulan juga berperan SISWA/ORTU
+    // melihat daftar sesi/absensi KOSONG karena profil siswanya tidak punya
+    // kelompok — bug yang sama persis sudah dijaga di tutorScope.forStudent.
+    if (actor.permissions?.includes(PERMISSION_CODES.PEOPLE_VIEW)) return null;
     if (actor.roles.includes('ORANG_TUA')) {
       const parent = await this.prisma.parent.findUnique({
         where: { userId: actor.id },

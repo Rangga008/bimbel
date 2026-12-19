@@ -106,6 +106,23 @@ function AttendanceMarkerInner({ sessionsEndpoint }: { sessionsEndpoint: string 
   }, [sessionsQ.data]);
   const daySessions = byDay.get(dayKey(selectedDay)) ?? [];
 
+  // Filter kelompok — admin menghadapi belasan chip sesi per hari; memilih
+  // kelompok dulu mempersempit strip. Opsi diambil dari sesi yang termuat
+  // (kelompok yang memang punya sesi di rentang ini). Hanya ditampilkan
+  // bila benar-benar ada lebih dari satu kelompok — tutor satu kelompok
+  // tidak butuh kontrol tambahan.
+  const [groupFilter, setGroupFilter] = useState('');
+  const groupOptions = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const arr of byDay.values()) {
+      for (const s of arr) if (!map.has(s.groupId)) map.set(s.groupId, s.group.name);
+    }
+    return [...map.entries()].sort((a, b) => a[1].localeCompare(b[1]));
+  }, [byDay]);
+  const visibleSessions = groupFilter
+    ? daySessions.filter((s) => s.groupId === groupFilter)
+    : daySessions;
+
   // Deep-link dari kartu jadwal (/tutor/absensi?session=...) — sinkron juga saat
   // berpindah antar sesi tanpa unmount (next/link client-side navigation).
   useEffect(() => {
@@ -215,8 +232,32 @@ function AttendanceMarkerInner({ sessionsEndpoint }: { sessionsEndpoint: string 
         <p className="text-sm text-muted-foreground">Tidak ada sesi di tanggal ini — titik biru menandai hari yang punya sesi.</p>
       ) : null}
       {daySessions.length > 0 ? (
-        <div className="flex gap-2 overflow-x-auto pb-1">
-          {daySessions.map((s) => {
+        <div className="flex flex-col gap-2">
+          {groupOptions.length > 1 ? (
+            <div className="flex items-center gap-2">
+              <label htmlFor="absensi-group-filter" className="shrink-0 text-xs font-medium text-muted-foreground">
+                Kelompok
+              </label>
+              <select
+                id="absensi-group-filter"
+                value={groupFilter}
+                onChange={(e) => setGroupFilter(e.target.value)}
+                className="h-8 w-56 max-w-full rounded-md border bg-background px-2 text-sm"
+              >
+                <option value="">Semua kelompok ({daySessions.length} sesi)</option>
+                {groupOptions.map(([id, name]) => (
+                  <option key={id} value={id}>
+                    {name} ({daySessions.filter((s) => s.groupId === id).length})
+                  </option>
+                ))}
+              </select>
+            </div>
+          ) : null}
+          {visibleSessions.length === 0 ? (
+            <p className="text-sm text-muted-foreground">Tidak ada sesi kelompok ini di tanggal tersebut.</p>
+          ) : null}
+          <div className="flex gap-2 overflow-x-auto pb-1">
+            {visibleSessions.map((s) => {
             const active = s.id === sessionId;
             return (
               <button
@@ -232,7 +273,8 @@ function AttendanceMarkerInner({ sessionsEndpoint }: { sessionsEndpoint: string 
                 {s.group.name} · {new Date(s.startsAt).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })}
               </button>
             );
-          })}
+            })}
+          </div>
         </div>
       ) : null}
       {!sessionId ? (

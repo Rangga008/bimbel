@@ -548,7 +548,7 @@ export function StudentDetailPage({ studentId, basePath, canManage }: { studentI
   });
   const mergeM = useMutation({
     mutationFn: () =>
-      apiFetch<{ moved: Record<string, number>; droppedExamAttempts: Array<{ examTitle: string; keptFrom: string }> }>(
+      apiFetch<{ moved: Record<string, number>; droppedExamAttempts: Array<{ examTitle: string; keptFrom: string }>; survivingLogin?: { email: string; phone: string | null } }>(
         `/students/${studentId}/merge`,
         { method: 'POST', body: { sourceStudentId: mergeSourceId } },
       ),
@@ -558,7 +558,11 @@ export function StudentDetailPage({ studentId, basePath, canManage }: { studentI
         `Penggabungan selesai — ${total} jejak data berpindah ke siswa ini.` +
           (result.droppedExamAttempts?.length
             ? ` ${result.droppedExamAttempts.length} attempt ujian ganda diselesaikan.`
+            : '') +
+          (result.survivingLogin
+            ? ` Login siswa sekarang: ${result.survivingLogin.email}${result.survivingLogin.phone ? ` / ${result.survivingLogin.phone}` : ''} — sandi akun ini yang berlaku.`
             : ''),
+        { duration: 10000 },
       );
       setMergeOpen(false);
       setMergeSearch('');

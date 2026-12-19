@@ -416,6 +416,7 @@ export class PeopleService {
           id: true,
           name: true,
           email: true,
+          phone: true,
           userRoles: { select: { role: { select: { name: true } } } },
         },
       },
@@ -567,7 +568,34 @@ export class PeopleService {
         await tx.student.update({ where: { id: targetId }, data: fill });
       }
 
-      // 5. Hapus profil + akun login source — jejaknya sudah pindah semua,
+      // 5. Kredensial login ikut bertahan sebelum akun sumber dihapus —
+      //    data berpindah ke target, akses siswa tidak boleh ikut mati.
+      //    Tanpa ini akun hasil gabungan bisa tidak bisa dipakai login sama
+      //    sekali: email placeholder (siswa.*@pendaftaran.bimbel.local) yang
+      //    tidak pernah diketahui keluarga + nomor HP kosong = terkunci total.
+      const synthetic = (e: string | null | undefined) =>
+        !!e && e.endsWith('.bimbel.local');
+      const credPatch: { phone?: string; email?: string } = {};
+      if (!target.user.phone && source.user.phone) {
+        credPatch.phone = source.user.phone;
+      }
+      // Email asli (bukan placeholder sistem) selalu lebih berguna daripada
+      // email sintetis — adopsi bila target hanya punya yang sintetis.
+      if (synthetic(target.user.email) && !synthetic(source.user.email)) {
+        credPatch.email = source.user.email!;
+      }
+      if (Object.keys(credPatch).length) {
+        // Email unik: bebaskan dulu dari akun sumber (yang memang akan
+        // dihapus) supaya tidak bentrok saat dipasang ke target.
+        if (credPatch.email) {
+          await tx.user.update({
+            where: { id: source.user.id },
+            data: { email: `merged.${source.user.id}@merged.bimbel.local` },
+          });
+        }
+        await tx.user.update({ where: { id: target.user.id }, data: credPatch });
+      }
+      // 6. Hapus profil + akun login source — jejaknya sudah pindah semua,
       //    sisanya hanya baris kosong. Relasi restrict (invoice/enrollment/
       //    statement) sudah dipindah di langkah 3 jadi tidak menghalangi.
       await tx.student.delete({ where: { id: sourceId } });
@@ -580,6 +608,13 @@ export class PeopleService {
         removedAccount: { name: source.user.name, email: source.user.email },
         moved,
         droppedExamAttempts,
+        // Info login akun yang bertahan — ditampilkan ke admin supaya bisa
+        // memastikan siswa tahu cara masuk (atau mereset sandi bila perlu).
+        survivingLogin: {
+          email: credPatch.email ?? target.user.email,
+          phone: credPatch.phone ?? target.user.phone,
+          note: 'Sandi yang berlaku adalah sandi akun yang bertahan (akun ini). Bila siswa hanya tahu sandi akun lama, reset sandi dulu.',
+        },
       };
     }, { timeout: 30000 });
   }

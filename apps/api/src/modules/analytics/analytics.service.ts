@@ -771,9 +771,18 @@ export class AnalyticsService {
   /**
    * Get analytics for a tutor's group students
    */
-  async getTutorGroupAnalytics(tutorUserId: string, groupId: string) {
+  async getTutorGroupAnalytics(
+    actor: { id: string; roles: string[]; permissions: string[] },
+    groupId: string,
+  ) {
+    // Staf berhak analisis akademik (admin/owner) melampaui batas ampauan
+    // tutor — akun multi-peran yang membuka portal tutor tetap bisa membaca
+    // analisis kelompok mana pun, konsisten dengan assertStudentPerformanceAccess.
+    const staffOverride = actor.permissions.includes(
+      PERMISSION_CODES.ANALYTICS_ADMIN_ACADEMIC_VIEW,
+    );
     const tutor = await this.prisma.tutor.findUnique({
-      where: { userId: tutorUserId },
+      where: { userId: actor.id },
       include: {
         groupTutors: {
           where: { groupId },
@@ -781,7 +790,7 @@ export class AnalyticsService {
       },
     });
 
-    if (!tutor || tutor.groupTutors.length === 0) {
+    if (!staffOverride && (!tutor || tutor.groupTutors.length === 0)) {
       throw new ForbiddenException('You do not have access to this group data');
     }
 
@@ -1143,6 +1152,15 @@ export class AnalyticsService {
             return { display: letters, isCorrect: ans.isCorrect };
           }
           if (ans.textAnswer) {
+            // TRUE_FALSE_COMPLEX: textAnswer berisi JSON internal penanda
+            // pernyataan yang ditandai Salah ({"s":[uuid…]}) — bukan jawaban
+            // untuk ditampilkan. Yang bermakna di sel rekap adalah huruf
+            // pernyataan yang ditandai Benar (selectedOptionIds, ditangani
+            // cabang di atas); kosong berarti siswa tidak menandai apa pun
+            // sebagai Benar.
+            if (ans.textAnswer.startsWith('{"s"')) {
+              return { display: '–', isCorrect: ans.isCorrect };
+            }
             return { display: ans.textAnswer, isCorrect: ans.isCorrect };
           }
           return { display: '-', isCorrect: ans.isCorrect };
@@ -1791,17 +1809,26 @@ td,th{padding:2px 4px;font-size:10px}`,
   }
 
   /** Siswa yang diampu tutor — pemilih siswa di halaman laporan tutor. */
-  async myStudents(actor: {
-    id: string;
-    roles: string[];
-    permissions: string[];
-  }) {
+  async myStudents(
+    actor: {
+      id: string;
+      roles: string[];
+      permissions: string[];
+    },
+    groupId?: string,
+  ) {
     const scope = await this.tutorScope.for(actor);
     if (!scope || !scope.groupIds.length) return [];
+    // Filter kelompok opsional — tetap diintersect dengan scope tutor agar
+    // tutor tidak bisa mengintip siswa kelompok di luar ampunya.
+    const groupIds = groupId
+      ? scope.groupIds.filter((g) => g === groupId)
+      : scope.groupIds;
+    if (!groupIds.length) return [];
     return this.prisma.student.findMany({
       where: {
         isActive: true,
-        groupMembers: { some: { groupId: { in: scope.groupIds } } },
+        groupMembers: { some: { groupId: { in: groupIds } } },
       },
       select: { id: true, user: { select: { name: true } } },
       orderBy: { user: { name: 'asc' } },
@@ -2008,6 +2035,229 @@ td,th{padding:2px 4px;font-size:10px}`,
       throw new ForbiddenException('Anda tidak memiliki akses ke data anak ini.');
     }
     return this.getStudentLearningReport(studentId, category, basicCategory, examIds);
+  }
+
+  /**
+   * Rekap SELURUH ujian yang pernah dikerjakan siswa — satu baris per ujian
+   * (attempt SUBMITTED terakhir bila retake), lengkap nilai + persentase.
+   * Dipakai halaman laporan: pilih kelompok → siswa → tabel kebawah semua ujian,
+   * tanpa harus memilih tipe ujian satu per satu.
+   */
+  async getStudentExamRecap(studentId: string) {
+    const student = await this.prisma.student.findUnique({
+      where: { id: studentId },
+      select: {
+        id: true,
+        nis: true,
+        schoolOrigin: true,
+        user: { select: { name: true } },
+        parentStudents: {
+          select: { parent: { select: { user: { select: { name: true } } } } },
+        },
+        groupMembers: {
+          where: { group: { isActive: true } },
+          select: {
+            group: {
+              select: {
+                name: true,
+                level: { select: { name: true } },
+                program: { select: { name: true } },
+              },
+            },
+          },
+          take: 1,
+        },
+      },
+    });
+    if (!student) throw new NotFoundException('Siswa tidak ditemukan.');
+
+    const catDefs = await this.prisma.contentCategoryDef.findMany({
+      select: { code: true, name: true },
+    });
+    const catName = new Map(catDefs.map((c) => [c.code, c.name]));
+
+    const attempts = await this.prisma.examAttempt.findMany({
+      where: { studentId, status: 'SUBMITTED' },
+      orderBy: { submittedAt: 'asc' },
+      include: {
+        exam: {
+          select: {
+            id: true,
+            title: true,
+            category: true,
+            scheduledStartAt: true,
+            program: { select: { name: true } },
+          },
+        },
+      },
+    });
+
+    // Satu ujian satu baris — attempt SUBMITTED terakhir bila siswa retake.
+    const byExam = new Map<string, (typeof attempts)[number]>();
+    for (const a of attempts) byExam.set(a.examId, a);
+
+    const rows = [...byExam.values()].map((a) => {
+      const pct = a.maxScore > 0 ? (a.score / a.maxScore) * 100 : 0;
+      return {
+        examId: a.exam.id,
+        title: a.exam.title,
+        category: a.exam.category ?? null,
+        categoryLabel: a.exam.category
+          ? (catName.get(a.exam.category) ?? a.exam.category)
+          : '-',
+        programName: a.exam.program?.name ?? null,
+        date: a.exam.scheduledStartAt,
+        submittedAt: a.submittedAt,
+        score: a.score,
+        maxScore: a.maxScore,
+        percentage: Math.round(pct * 10) / 10,
+      };
+    });
+
+    const avgPercentage = rows.length
+      ? Math.round((rows.reduce((s, r) => s + r.percentage, 0) / rows.length) * 10) / 10
+      : null;
+
+    return {
+      student: {
+        id: student.id,
+        name: student.user.name,
+        nis: student.nis,
+        school: student.schoolOrigin,
+        parentNames: student.parentStudents.map((p) => p.parent.user.name),
+        groupName: student.groupMembers[0]?.group.name ?? null,
+        levelName: student.groupMembers[0]?.group.level?.name ?? null,
+        programName: student.groupMembers[0]?.group.program?.name ?? null,
+      },
+      rows,
+      examCount: rows.length,
+      avgPercentage,
+    };
+  }
+
+  /** Rekap seluruh ujian mandiri — siswa (data sendiri). */
+  async getMyExamRecap(userId: string) {
+    return this.getStudentExamRecap(await this.studentIdForUser(userId));
+  }
+
+  /** Rekap seluruh ujian anak — scope ortu diverifikasi via parentStudents. */
+  async getChildExamRecap(parentUserId: string, studentId: string) {
+    const parent = await this.prisma.parent.findUnique({
+      where: { userId: parentUserId },
+      include: { parentStudents: { where: { studentId } } },
+    });
+    if (!parent || parent.parentStudents.length === 0) {
+      throw new ForbiddenException('Anda tidak memiliki akses ke data anak ini.');
+    }
+    return this.getStudentExamRecap(studentId);
+  }
+
+  /** HTML cetak rekap seluruh ujian — kop bimbel + tabel kebawah + ttd. */
+  async renderExamRecapHtml(
+    recap: Awaited<ReturnType<typeof this.getStudentExamRecap>>,
+    origin?: string,
+  ) {
+    const [companyRow, brandingRow, financeRow] = await Promise.all([
+      this.prisma.appSetting.findUnique({ where: { key: 'company' } }),
+      this.prisma.appSetting.findUnique({ where: { key: 'branding' } }),
+      this.prisma.appSetting.findUnique({ where: { key: 'finance' } }),
+    ]);
+    const company = (companyRow?.value ?? {}) as Record<string, unknown>;
+    const branding = (brandingRow?.value ?? {}) as Record<string, unknown>;
+    const finance = (financeRow?.value ?? {}) as Record<string, unknown>;
+    const compName =
+      (typeof company.name === 'string' && company.name) ||
+      (branding.appName as string) ||
+      'Bimbel GFS';
+    const tagline = (branding.tagline as string) || '';
+    // Origin request prioritas (sama seperti printAssets) — appUrl cadangan.
+    const appUrl = (
+      (origin ?? '') || ((branding.appUrl as string) || '')
+    ).replace(/\/+$/, '');
+    const absUrl = (u: string) =>
+      u.startsWith('/api/') && appUrl ? `${appUrl}${u}` : u;
+    const logoUrl = absUrl((branding.logoUrl as string) || '');
+    const address = (company.address as string) || '';
+    const phone = (company.phone as string) || '';
+    const signerName = (finance.receiptSignerName as string) || '';
+    const signerTitle =
+      (finance.receiptSignerTitle as string) || 'Penanggungjawab Operasional';
+    const signatureUrl = absUrl((finance.receiptSignatureUrl as string) || '');
+
+    const st = recap.student;
+    const parentLabel =
+      st.parentNames.join(' & ') || `Orang Tua/Wali ${st.name}`;
+
+    const rows = recap.rows
+      .map(
+        (r, i) =>
+          `<tr><td class="ctr">${i + 1}</td><td>${esc(r.title)}</td>` +
+          `<td class="ctr">${fmtDateId(r.date)}</td>` +
+          `<td class="ctr">${esc(r.categoryLabel)}</td>` +
+          `<td class="ctr">${r.score}</td><td class="ctr">${r.maxScore}</td>` +
+          `<td class="ctr"><b>${String(r.percentage).replace('.', ',')}</b></td></tr>`,
+      )
+      .join('');
+    const avgRow = recap.rows.length
+      ? `<tr class="avg"><td colspan="6"><b>Rata-rata persentase (${recap.examCount} ujian)</b></td>` +
+        `<td class="ctr"><b>${recap.avgPercentage !== null ? String(recap.avgPercentage).replace('.', ',') : '-'}</b></td></tr>`
+      : '';
+    const table =
+      recap.rows.length === 0
+        ? '<p><i>Belum ada ujian yang selesai dikerjakan.</i></p>'
+        : `<table><tr><th class="num">No</th><th>Nama Ujian</th><th class="ctr">Tanggal</th>` +
+          `<th class="ctr">Tipe</th><th class="ctr">Nilai</th><th class="ctr">Skor Maks</th>` +
+          `<th class="ctr">%</th></tr>${rows}${avgRow}</table>`;
+
+    const dateStr = fmtDateId(new Date());
+    const baseTag = appUrl ? `<base href="${esc(`${appUrl}/`)}">` : '';
+    return `<!doctype html><html><head><meta charset="utf-8">${baseTag}<title>Rekap Hasil Ujian — ${esc(st.name)}</title><style>
+*{box-sizing:border-box}body{font-family:'Segoe UI',Arial,sans-serif;color:#111;margin:0;padding:28px;font-size:12.5px}
+.lh{display:flex;justify-content:space-between;align-items:center;border-bottom:3px double #1e3a5f;padding-bottom:10px}
+.lh img{height:56px;width:56px;object-fit:contain}
+.lh .brand{text-align:center;flex:1}
+.lh .brand .l1{font-size:11px;color:#444}
+.lh .brand .l2{font-size:22px;font-weight:800;color:#c00000;letter-spacing:1px}
+.lh .brand .l3{font-size:11px;font-style:italic;color:#444}
+.lh .brand .l4{font-size:10.5px;color:#333;margin-top:3px}
+h1.title{text-align:center;font-size:17px;letter-spacing:2px;margin:18px 0 2px}
+.subtitle{text-align:center;font-size:12px;letter-spacing:1px;color:#333;margin-bottom:16px}
+.greet{margin:10px 0;text-align:justify;line-height:1.55;font-size:12.5px}
+table{border-collapse:collapse;width:100%;margin:10px 0}
+th,td{border:1px solid #888;padding:4px 7px;text-align:left}
+th{background:#ffe08a;font-size:11.5px}.num{text-align:center;width:28px}.ctr{text-align:center}
+tr.avg td{background:#cfe3f3}
+.footgrid{display:flex;justify-content:flex-end;margin-top:24px}
+.sig{text-align:center;font-size:12px;min-width:220px}
+.sig img{height:60px;object-fit:contain;display:block;margin:2px auto}
+.sig .nm{font-weight:700;border-bottom:1px solid #333;display:inline-block;min-width:170px;margin-top:4px}
+@media print{body{padding:0}}
+</style></head><body>
+<div class="lh">
+  <div class="brand">
+    <div class="l1">Bimbingan Belajar</div>
+    <div class="l2">${esc(compName)}</div>
+    ${tagline ? `<div class="l3">${esc(tagline)}</div>` : ''}
+    <div class="l4">${esc(address)}${phone ? ` &nbsp;·&nbsp; SMS/WA: ${esc(phone)}` : ''}</div>
+  </div>
+  ${logoUrl ? `<img src="${esc(logoUrl)}" alt="logo" onerror="this.style.display='none'">` : ''}
+</div>
+<h1 class="title">REKAP HASIL UJIAN SISWA</h1>
+<div class="subtitle">${esc(st.programName ?? 'PROGRAM KELAS REGULER')}</div>
+<div class="greet">Kepada Yth. Orang Tua/Wali <b>${esc(parentLabel)}</b> — berikut rekap seluruh ujian yang telah dikerjakan Ananda <b>${esc(st.name)}</b>${st.nis ? ` (NIS ${esc(st.nis)})` : ''}${st.school ? `, ${esc(st.school)}` : ''}:</div>
+${table}
+<div class="footgrid">
+  <div class="sig">
+    <div>Hormat Kami,</div>
+    <div>${esc(signerTitle)}</div>
+    ${signatureUrl ? `<img src="${esc(signatureUrl)}" alt="ttd" onerror="this.style.display='none'">` : '<div style="height:60px"></div>'}
+    <div class="nm">${esc(signerName || compName)}</div>
+    <div>${esc(compName)}</div>
+    <div style="font-size:10px;color:#666">${dateStr}</div>
+  </div>
+</div>
+<script>window.onload=()=>setTimeout(()=>window.print(),400)</script>
+</body></html>`;
   }
 
   /** HTML cetak laporan hasil belajar — letterhead + tabel + grafik + ttd. */

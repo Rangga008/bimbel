@@ -872,20 +872,23 @@ export class ExamsService {
     };
     if (sScope) {
       const scopeAnd = [
+        // Per dimensi yang dideklarasikan ujian: null = terbuka, terisi =
+        // harus ada di scope siswa. Program dipakai lintas jenjang sehingga
+        // tidak boleh menjadi pintu belakang — ujian SMA Kelas 12 tidak boleh
+        // tampil ke siswa SD hanya karena sama-sama "Kelas Reguler".
         {
-          OR: [
-            { programId: { in: sScope.programIds } },
-            { levelId: { in: sScope.levelIds } },
-            { subjectId: { in: sScope.subjectIds } },
-            // Ujian umum (tanpa taksonomi) terbuka untuk semua jenjang —
-            // kecuali ujian try out publik: itu jalur kode akses, jangan
-            // disiarkan ke semua siswa.
+          AND: [
+            { OR: [{ programId: null }, { programId: { in: sScope.programIds } }] },
+            { OR: [{ levelId: null }, { levelId: { in: sScope.levelIds } }] },
+            { OR: [{ subjectId: null }, { subjectId: { in: sScope.subjectIds } }] },
+            // Ujian try out publik sepenuhnya tanpa taksonomi = jalur kode
+            // akses — jangan disiarkan ke semua siswa.
             {
-              AND: [
+              OR: [
                 { isPublic: false },
-                { programId: null },
-                { levelId: null },
-                { subjectId: null },
+                { programId: { not: null } },
+                { levelId: { not: null } },
+                { subjectId: { not: null } },
               ],
             },
           ],

@@ -617,6 +617,7 @@ export class ExamAttemptsService {
       select: {
         studentId: true,
         status: true,
+        examId: true,
         exam: { select: { status: true } },
       },
     });
@@ -636,10 +637,41 @@ export class ExamAttemptsService {
     });
     if (!st) throw new BadRequestException('Subtes belum dimulai.');
     if (st.submittedAt) return st; // idempotent
-    return this.prisma.examAttemptSubtes.update({
+    const updated = await this.prisma.examAttemptSubtes.update({
       where: { id: st.id },
       data: { submittedAt: new Date() },
     });
+    // Semua subtes selesai = ujian selesai — finalisasi otomatis. Tanpa ini
+    // siswa yang menutup aplikasi setelah subtes terakhir (wajar — setiap
+    // subtes "terkunci permanen" terasa seperti selesai) tidak pernah mendapat
+    // nilai akhir: attempt menggantung IN_PROGRESS sampai batas durasi total
+    // berjam-jam kemudian, dan mode showResultImmediately tidak menampilkan
+    // apa pun selama itu.
+    // State subtes baru dibuat saat subtes DIMULAI — subtes yang belum disentuh
+    // tidak punya baris sama sekali. Karena itu bandingkan jumlah subtes ujian
+    // dengan jumlah state yang sudah submitted, bukan sisa baris terbuka.
+    const [totalSubtes, submittedSubtes] = await Promise.all([
+      this.prisma.examSubtes.count({ where: { examId: attempt.examId } }),
+      this.prisma.examAttemptSubtes.count({
+        where: { attemptId, submittedAt: { not: null } },
+      }),
+    ]);
+    if (totalSubtes > 0 && submittedSubtes >= totalSubtes) {
+      // Hanya bila seluruh soal memang terbagi dalam subtes — soal di luar
+      // subtes (jarang) masih bisa dikerjakan siswa sebelum submit manual.
+      const strayItems = await this.prisma.examItem.count({
+        where: { examId: attempt.examId, subtesId: null },
+      });
+      if (strayItems === 0) {
+        try {
+          await this.submit(userId, attemptId, {} as SubmitExamDto);
+        } catch {
+          // Finalisasi batal (ujian ke-lock/ended bersamaan, dsb) — sweep
+          // auto-submit tetap menjadi backstop; subtes sudah tercatat selesai.
+        }
+      }
+    }
+    return updated;
   }
 
   /**
@@ -713,6 +745,7 @@ export class ExamAttemptsService {
         status: 'SUBMITTED',
         submittedAt: now,
         score: graded.score,
+        maxScore: graded.maxScore,
         lateByMs: lateBy,
       },
     });
@@ -793,6 +826,15 @@ export class ExamAttemptsService {
 
     if (!attempt) throw new NotFoundException('Attempt tidak ditemukan.');
 
+    // maxScore dihitung dari item SAAT PENILAIAN, bukan snapshot saat attempt
+    // dibuat — grading juga memakai item saat ini, jadi score & maxScore selalu
+    // mereferensikan struktur soal yang sama (anti-desync bila ujian diedit
+    // di tengah jendela pengerjaan).
+    const maxScoreNow = attempt.exam.items.reduce(
+      (sum, it) => sum + (it.points || it.question.points || 1),
+      0,
+    );
+
     const answers = await this.prisma.examAnswer.findMany({
       where: { attemptId },
     });
@@ -845,14 +887,17 @@ export class ExamAttemptsService {
         }
       } else if (question.type === 'TRUE_FALSE_COMPLEX') {
         // Tiap opsi = satu pernyataan; jawaban = pernyataan yang ditandai
-        // Benar. Dinilai per-pernyataan — skor proporsional (Int).
+        // Benar. SEMUA-ATAU-TIDAK SAMA SEKALI (keputusan kebijakan 19 Des 2026):
+        // poin penuh hanya bila semua pernyataan cocok — proporsional+
+        // pembulatan Int sebelumnya menginflasi skor (cocok 2/3 pernyataan
+        // pada soal 1 poin → round(0,67)=1 poin penuh untuk jawaban salah).
         const picked = new Set(answer.selectedOptionIds);
         const total = question.options.length;
         const matched = question.options.filter(
           (o) => picked.has(o.id) === o.isCorrect,
         ).length;
-        questionScore = total ? Math.round((item.points * matched) / total) : 0;
         isCorrect = total > 0 && matched === total;
+        questionScore = isCorrect ? item.points : 0;
       } else if (
         (question.type === 'SHORT_ANSWER' || question.type === 'ESSAY') &&
         question.answerKey
@@ -881,7 +926,7 @@ export class ExamAttemptsService {
       );
     }
 
-    return { score: totalScore };
+    return { score: totalScore, maxScore: maxScoreNow };
   }
 
   /**
@@ -1002,6 +1047,7 @@ export class ExamAttemptsService {
         status: 'SUBMITTED',
         submittedAt: now,
         score: graded.score,
+        maxScore: graded.maxScore,
         lateByMs: lateBy,
       },
     });

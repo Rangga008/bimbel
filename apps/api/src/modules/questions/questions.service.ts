@@ -1,4 +1,4 @@
-import {
+import { Logger,
   BadRequestException,
   ConflictException,
   ForbiddenException,
@@ -8,6 +8,7 @@ import {
 import { createHash } from 'crypto';
 import { ContentCategoriesService } from '../content-categories/content-categories.service';
 import { PrismaService } from '../../common/prisma/prisma.service';
+import { gradeLatsolQuestion } from '../latsol/latsol-grading';
 import type { QuestionType } from '@prisma/client';
 import { TutorScopeService } from '../../common/tutor-scope/tutor-scope.service';
 import { AuthenticatedUser } from '../auth/types/authenticated-user.type';
@@ -358,6 +359,20 @@ export class QuestionsService {
   async update(id: string, dto: UpdateQuestionDto, actor?: AuthenticatedUser) {
     const question = await this.prisma.question.findUnique({ where: { id } });
     if (!question) throw new NotFoundException('Soal tidak ditemukan.');
+    // Snapshot kondisi penilaian SEBELUM diubah — untuk mendeteksi perubahan
+    // yang membuat nilai existing tidak sinkron (kunci/kebenaran opsi/tipe).
+    const oldGrading = {
+      type: question.type,
+      answerKey: question.answerKey,
+      correctness: new Map(
+        (
+          await this.prisma.questionOption.findMany({
+            where: { questionId: id },
+            select: { id: true, isCorrect: true },
+          })
+        ).map((o) => [o.id, o.isCorrect]),
+      ),
+    };
     // Tutor hanya mengubah soal dalam scope-nya atau buatannya sendiri.
     if (actor) {
       const scope = await this.tutorScope.for(actor);
@@ -398,7 +413,7 @@ export class QuestionsService {
 
     await this.contentCategories.assertUsable(dto.category);
 
-    return this.prisma.$transaction(async (tx) => {
+    const result = this.prisma.$transaction(async (tx) => {
       await tx.question.update({
         where: { id },
         data: {
@@ -490,6 +505,127 @@ export class QuestionsService {
         },
       });
     });
+
+    // Anti-desync: bila kunci/kebenaran opsi/tipe berubah, jawaban yang sudah
+    // dinilai memakai aturan LAMA menjadi tidak sinkron dengan kunci yang
+    // sekarang. Nilai ulang jawaban tipe objektif (exact-match) di luar
+    // transaksi agar edit soal besar tidak menahan kunci DB terlalu lama.
+    const updated = await result;
+    try {
+      const correctnessChanged = updated.options.some(
+        (o) => oldGrading.correctness.has(o.id) && oldGrading.correctness.get(o.id) !== o.isCorrect,
+      );
+      const keyChanged = (dto.answerKey !== undefined) && (updated.answerKey ?? null) !== oldGrading.answerKey;
+      const typeChanged = updated.type !== oldGrading.type;
+      if (correctnessChanged || keyChanged || typeChanged) {
+        await this.regradeObjectiveAnswers(updated.id);
+      }
+    } catch (e) {
+      // Regrade gagal tidak boleh menggagalkan edit yang sudah sukses —
+      // cukup tercatat; nilai tetap bisa dikoreksi lewat edit berikutnya.
+      new Logger('QuestionsService').error(`regradeObjectiveAnswers(${updated.id}) gagal: ${e}`);
+    }
+    return updated;
+  }
+
+  /**
+   * Nilai ulang SEMUA jawaban tipe objektif (exact-match) untuk satu soal —
+   * dipicu ketika kunci/kebenaran opsi/tipe soal berubah, supaya nilai tidak
+   * tidak sinkron dengan kunci yang berlaku. Hanya attempt SUBMITTED; yang
+   * IN_PROGRESS memang akan dinilai ulang saat dikumpulkan. Essay/isian tanpa
+   * kunci (ranah penilaian manual) tidak disentuh.
+   */
+  private async regradeObjectiveAnswers(questionId: string) {
+    const question = await this.prisma.question.findUnique({
+      where: { id: questionId },
+      include: { options: true },
+    });
+    if (!question) return;
+    const OBJECTIVE = ['SINGLE_CHOICE', 'MULTIPLE_CHOICE', 'TRUE_FALSE', 'TRUE_FALSE_COMPLEX'];
+    if (!OBJECTIVE.includes(question.type)) return;
+
+    const shape = {
+      id: question.id,
+      type: question.type,
+      points: question.points,
+      answerKey: question.answerKey,
+      options: question.options.map((o) => ({ id: o.id, isCorrect: o.isCorrect })),
+    };
+
+    // ---- Ujian: poin per item ujian bisa berbeda antar ujian ----
+    const items = await this.prisma.examItem.findMany({
+      where: { questionId },
+      select: { examId: true, points: true },
+    });
+    const pointsByExam = new Map(items.map((i) => [i.examId, i.points]));
+    const examAnswers = await this.prisma.examAnswer.findMany({
+      where: { questionId, attempt: { status: 'SUBMITTED' } },
+      include: { attempt: { select: { id: true, examId: true } } },
+    });
+    const touched = new Set<string>();
+    let changed = 0;
+    for (const ans of examAnswers) {
+      const pts = pointsByExam.get(ans.attempt.examId);
+      if (pts === undefined) continue; // soal sudah tidak dipakai ujian itu
+      const g = gradeLatsolQuestion(shape, {
+        selectedOptionIds: ans.selectedOptionIds,
+        textAnswer: ans.textAnswer ?? undefined,
+      });
+      const score = g.isCorrect === true ? pts : 0;
+      if (score !== ans.score || g.isCorrect !== ans.isCorrect) {
+        await this.prisma.examAnswer.update({
+          where: { id: ans.id },
+          data: { score, isCorrect: g.isCorrect },
+        });
+        touched.add(ans.attempt.id);
+        changed++;
+      }
+    }
+    // Hitung ulang total attempt yang terimbas.
+    for (const attemptId of touched) {
+      const agg = await this.prisma.examAnswer.aggregate({
+        _sum: { score: true },
+        where: { attemptId },
+      });
+      await this.prisma.examAttempt.update({
+        where: { id: attemptId },
+        data: { score: agg._sum.score ?? 0 },
+      });
+    }
+
+    // ---- Latsol: poin dari question.points (sesuai gradeLatsolQuestion) ----
+    const latsolAnswers = await this.prisma.latsolAnswer.findMany({
+      where: { questionId, attempt: { status: 'SUBMITTED' } },
+      include: { attempt: { select: { id: true } } },
+    });
+    const touchedLatsol = new Set<string>();
+    for (const ans of latsolAnswers) {
+      const g = gradeLatsolQuestion(shape, {
+        selectedOptionIds: ans.selectedOptionIds,
+        textAnswer: ans.textAnswer ?? undefined,
+      });
+      if (g.score !== ans.score || g.isCorrect !== ans.isCorrect) {
+        await this.prisma.latsolAnswer.update({
+          where: { id: ans.id },
+          data: { score: g.score, isCorrect: g.isCorrect },
+        });
+        touchedLatsol.add(ans.attempt.id);
+        changed++;
+      }
+    }
+    for (const attemptId of touchedLatsol) {
+      const agg = await this.prisma.latsolAnswer.aggregate({
+        _sum: { score: true },
+        where: { attemptId },
+      });
+      await this.prisma.latsolAttempt.update({
+        where: { id: attemptId },
+        data: { score: agg._sum.score ?? 0 },
+      });
+    }
+    if (changed > 0) {
+      new Logger('QuestionsService').log(`regrade soal ${questionId}: ${changed} jawaban dinilai ulang, ${touched.size + touchedLatsol.size} attempt dihitung ulang`);
+    }
   }
 
   /** Daftar bacaan yang sudah ada — untuk datalist "pakai bacaan yang sama".
