@@ -21,7 +21,6 @@ import { ContentCategoriesManager } from '@/components/shared/content-categories
 import {
   applyDrill,
   categoryLabel,
-  categoryOptions,
   drillDone,
   drillQuery,
   DRILL_ALL,
@@ -39,7 +38,6 @@ export function MaterialsManager({ canManage, basePath = '/materi' }: { canManag
   const router = useRouter();
   const [drill, setDrill] = useDrillState();
   const [groupId, setGroupId] = useState('');
-  const [catFilter, setCatFilter] = useState('');
   const [search, setSearch] = useState('');
   const debouncedSearch = useDebouncedValue(search);
   const [deleteTarget, setDeleteTarget] = useState<string | null>(null);
@@ -86,9 +84,7 @@ export function MaterialsManager({ canManage, basePath = '/materi' }: { canManag
   // Drill kartu untuk semua role — materi siswa sudah di-scope server ke
   // jenjangnya, jadi bucket drill hanya memuat tingkat/jenjang yang ada
   // kontennya (mode turunan-item saat master /levels tak tersedia).
-  const filtered = applyDrill(items, drill, levels).filter(
-    (i) => !catFilter || i.category === catFilter,
-  );
+  const filtered = applyDrill(items, drill, levels);
   const done = drillDone(drill) || !!debouncedSearch;
 
   const createUrl = () => {
@@ -152,17 +148,6 @@ export function MaterialsManager({ canManage, basePath = '/materi' }: { canManag
       </div>
       <div className="flex flex-wrap items-end gap-3">
         <div className="flex w-full items-end gap-1.5 sm:w-auto">
-          {canManage && (
-          <div className="w-full sm:w-44">
-            <Phase1aSelectField
-              id="mat-cat"
-              label="Tipe"
-              value={catFilter}
-              onChange={setCatFilter}
-              options={categoryOptions(catsQ.data)}
-            />
-          </div>
-          )}
           {canManage && (
             <Button
               type="button"

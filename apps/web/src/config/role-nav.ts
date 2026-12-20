@@ -631,6 +631,13 @@ export const ROLE_NAV: Record<RoleKey, NavItem[]> = {
 			group: "Operasional",
 		},
 		{
+			slug: "feedback",
+			label: "Feedback",
+			icon: MessageSquareText,
+			placement: "lainnya",
+			group: "Operasional",
+		},
+		{
 			slug: "materi",
 			label: "Materi",
 			icon: BookOpen,

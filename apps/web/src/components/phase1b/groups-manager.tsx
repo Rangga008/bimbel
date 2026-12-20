@@ -13,6 +13,8 @@ import { ComboboxField } from '@/components/shared/combobox-field';
 import { apiFetch } from '@/lib/api-client';
 import { useDebouncedValue } from '@/lib/use-debounced-value';
 import type { GroupListItem } from '@/lib/phase1b-types';
+import { FilterSheet } from '@/components/shared/filter-sheet';
+import { useSheetDraft } from '@/lib/use-sheet-draft';
 
 export function GroupsManager({ canManage, basePath }: { canManage: boolean; basePath: string }) {
   const [search, setSearch] = useState('');
@@ -20,6 +22,11 @@ export function GroupsManager({ canManage, basePath }: { canManage: boolean; bas
   const [pageSize, setPageSize] = useState(10);
   const [programFilter, setProgramFilter] = useState('');
   const [levelFilter, setLevelFilter] = useState('');
+  // Draft komposisi filter di dalam sheet — diterapkan saat sheet ditutup.
+  const filterDraft = useSheetDraft(
+    { programFilter, levelFilter },
+    (v) => { setProgramFilter(v.programFilter); setLevelFilter(v.levelFilter); },
+  );
   const debouncedSearch = useDebouncedValue(search);
   const th = 'px-3 py-2 text-left font-medium whitespace-nowrap';
   const td = 'px-3 py-2 align-top';
@@ -33,11 +40,11 @@ export function GroupsManager({ canManage, basePath }: { canManage: boolean; bas
   });
   const levelOptions = useMemo(() => {
     const all = (groupsQ.data ?? [])
-      .filter((g) => !programFilter || g.programId === programFilter)
+      .filter((g) => !filterDraft.values.programFilter || g.programId === filterDraft.values.programFilter)
       .map((g) => g.level)
       .filter((l): l is { id: string; name: string } => !!l);
     return [...new Map(all.map((l) => [l.id, l])).values()];
-  }, [groupsQ.data, programFilter]);
+  }, [groupsQ.data, filterDraft.values.programFilter]);
   const groups = (groupsQ.data ?? []).filter((g) => {
     if (programFilter && g.programId !== programFilter) return false;
     if (levelFilter && g.levelId !== levelFilter) return false;
@@ -63,24 +70,37 @@ export function GroupsManager({ canManage, basePath }: { canManage: boolean; bas
           <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
           <Input placeholder="Cari nama / kode..." value={search} onChange={(e) => setSearch(e.target.value)} className="pl-9" />
         </div>
-        <div className="w-full sm:w-56">
+        <FilterSheet
+          title="Filter Kelompok"
+          activeCount={[programFilter, levelFilter].filter(Boolean).length}
+          chips={[
+            ...(programFilter
+              ? [{ label: `Program: ${(programsQ.data ?? []).find((x) => x.id === programFilter)?.name ?? 'terpilih'}`, onRemove: () => { setProgramFilter(''); setLevelFilter(''); } }]
+              : []),
+            ...(levelFilter
+              ? [{ label: `Jenjang: ${levelOptions.find((x) => x.id === levelFilter)?.name ?? 'terpilih'}`, onRemove: () => setLevelFilter('') }]
+              : []),
+          ]}
+          onReset={() => { filterDraft.reset(); setProgramFilter(''); setLevelFilter(''); }}
+          onApply={filterDraft.apply}
+        >
           <ComboboxField
             id="group-program-filter"
-            value={programFilter}
-            onChange={(v) => { setProgramFilter(v); setLevelFilter(''); }}
+            label="Program"
+            value={filterDraft.values.programFilter}
+            onChange={(v) => filterDraft.setMany({ programFilter: v, levelFilter: '' })}
             options={(programsQ.data ?? []).map((p) => ({ value: p.id, label: p.name }))}
             placeholder="- Semua program -"
           />
-        </div>
-        <div className="w-full sm:w-56">
           <ComboboxField
             id="group-level-filter"
-            value={levelFilter}
-            onChange={setLevelFilter}
+            label="Jenjang"
+            value={filterDraft.values.levelFilter}
+            onChange={(v) => filterDraft.set('levelFilter', v)}
             options={levelOptions.map((l) => ({ value: l.id, label: l.name }))}
             placeholder="- Semua jenjang -"
           />
-        </div>
+        </FilterSheet>
       </div>
       {groupsQ.isLoading ? <Skeleton className="h-20 w-full" /> : null}
       {groupsQ.isError ? (

@@ -23,6 +23,8 @@ import {
   type Phase1aField,
 } from "@/components/phase1a/phase1a-form-dialog";
 import { AccountRoleDialog } from "./account-role-dialog";
+import { FilterSheet } from '@/components/shared/filter-sheet';
+import { useSheetDraft } from '@/lib/use-sheet-draft';
 
 const CREATE_FIELDS: Phase1aField[] = [
   { name: "name", label: "Nama lengkap", required: true },
@@ -57,6 +59,11 @@ export function AccountsManager({ basePath }: { basePath: string }) {
   const [roleFilter, setRoleFilter] = useState("");
   const [statusFilter, setStatusFilter] = useState("");
   const [verifiedFilter, setVerifiedFilter] = useState("");
+  // Draft komposisi filter di dalam sheet — diterapkan saat sheet ditutup.
+  const filterDraft = useSheetDraft(
+    { roleFilter, statusFilter, verifiedFilter },
+    (v) => { setRoleFilter(v.roleFilter); setStatusFilter(v.statusFilter); setVerifiedFilter(v.verifiedFilter); setPage(0); },
+  );
   const [page, setPage] = useState(0);
   const [pageSize, setPageSize] = useState(10);
   const [createOpen, setCreateOpen] = useState(false);
@@ -198,25 +205,33 @@ export function AccountsManager({ basePath }: { basePath: string }) {
             className="pl-9"
           />
         </div>
-        <div className="w-full sm:w-48">
+        <FilterSheet
+          title="Filter Akun"
+          activeCount={[roleFilter, statusFilter, verifiedFilter].filter(Boolean).length}
+          chips={[
+            ...(roleFilter ? [{ label: `Tipe: ${roleFilter}`, onRemove: () => { setRoleFilter(''); setPage(0); } }] : []),
+            ...(statusFilter ? [{ label: statusFilter === 'aktif' ? 'Aktif' : 'Nonaktif', onRemove: () => { setStatusFilter(''); setPage(0); } }] : []),
+            ...(verifiedFilter ? [{ label: verifiedFilter === 'true' ? 'HP terverifikasi' : 'HP belum terverifikasi', onRemove: () => { setVerifiedFilter(''); setPage(0); } }] : []),
+          ]}
+          onReset={() => { filterDraft.reset(); setRoleFilter(''); setStatusFilter(''); setVerifiedFilter(''); setPage(0); }}
+          onApply={filterDraft.apply}
+        >
           <ComboboxField
             id="filter-role"
-            label=""
-            value={roleFilter}
-            onChange={(v) => { setRoleFilter(v); setPage(0); }}
+            label="Tipe Akun"
+            value={filterDraft.values.roleFilter}
+            onChange={(v) => filterDraft.set('roleFilter', v)}
             options={[
               { value: "", label: "Semua tipe akun" },
               ...(rolesQuery.data ?? []).map((r) => ({ value: r.name, label: r.name })),
             ]}
             placeholder="Semua tipe akun"
           />
-        </div>
-        <div className="w-full sm:w-40">
           <ComboboxField
             id="filter-status"
-            label=""
-            value={statusFilter}
-            onChange={(v) => { setStatusFilter(v); setPage(0); }}
+            label="Status"
+            value={filterDraft.values.statusFilter}
+            onChange={(v) => filterDraft.set('statusFilter', v)}
             options={[
               { value: "", label: "Semua status" },
               { value: "aktif", label: "Aktif" },
@@ -224,13 +239,11 @@ export function AccountsManager({ basePath }: { basePath: string }) {
             ]}
             placeholder="Semua status"
           />
-        </div>
-        <div className="w-full sm:w-44">
           <ComboboxField
             id="filter-verified"
-            label=""
-            value={verifiedFilter}
-            onChange={(v) => { setVerifiedFilter(v); setPage(0); }}
+            label="Verifikasi"
+            value={filterDraft.values.verifiedFilter}
+            onChange={(v) => filterDraft.set('verifiedFilter', v)}
             options={[
               { value: "", label: "Semua verifikasi" },
               { value: "true", label: "HP terverifikasi" },
@@ -238,8 +251,7 @@ export function AccountsManager({ basePath }: { basePath: string }) {
             ]}
             placeholder="Semua verifikasi"
           />
-        </div>
-      </div>
+        </FilterSheet></div>
 
       {usersQuery.isLoading ? (
         <div className="flex flex-col gap-2">

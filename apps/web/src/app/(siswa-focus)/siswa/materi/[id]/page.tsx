@@ -8,6 +8,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { apiFetch, resolveAssetUrl } from "@/lib/api-client";
+import { ZoomableImage, useZoomLauncher, zoomableImgTarget } from "@/components/shared/zoomable-image";
 import type { MaterialRow } from "@/lib/phase3a-types";
 
 /** Materi disimpan sebagai HTML rich-text — disanitasi pakai DOMPurify
@@ -16,6 +17,7 @@ import type { MaterialRow } from "@/lib/phase3a-types";
  *  ikut menyuntikkan HTML mentah dan DOMPurify tidak butuh jsdom. */
 function MaterialHtml({ html }: { html: string }) {
 	const [clean, setClean] = useState<string | null>(null);
+	const zoom = useZoomLauncher();
 	useEffect(() => {
 		let active = true;
 		import("dompurify").then(({ default: DOMPurify }) => {
@@ -33,10 +35,19 @@ function MaterialHtml({ html }: { html: string }) {
 	}, [html]);
 	if (clean === null) return <Skeleton className="h-40 w-full" />;
 	return (
-		<div
-			className="prose max-w-none rounded-md border bg-white p-4"
-			dangerouslySetInnerHTML={{ __html: clean }}
-		/>
+		<>
+			{/* Gambar di dalam HTML materi bisa diketuk untuk diperbesar —
+			    delegasi klik karena <img> dirender dari string HTML. */}
+			<div
+				className="prose max-w-none rounded-md border bg-white p-4 [&_img]:cursor-zoom-in"
+				onClick={(e) => {
+					const img = zoomableImgTarget(e);
+					if (img) zoom.launch(img.src, img.alt || "Gambar materi");
+				}}
+				dangerouslySetInnerHTML={{ __html: clean }}
+			/>
+			{zoom.overlay}
+		</>
 	);
 }
 
@@ -110,7 +121,7 @@ export default function MaterialViewPage() {
 						{m.fileUrl ? (
 							<div className="rounded-md border bg-white p-2">
 								{isImage(m.fileType) ? (
-									<img
+									<ZoomableImage
 										src={resolveAssetUrl(m.fileUrl)}
 										alt={m.title}
 										className="max-w-full mx-auto max-h-[80vh] w-auto object-contain"

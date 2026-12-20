@@ -128,9 +128,18 @@ export class AttendanceService {
       where: { userId: actorId },
       select: { id: true },
     });
-    const isAdmin =
-      roles.includes('ADMIN_ACADEMIC') || roles.includes('OWNER');
-    if (tutor && !isAdmin) {
+    // Pemegang attendance.correct (admin akademik/owner) bebas mengisi &
+    // mengoreksi — termasuk akun multi-peran yang juga tutor. Cek permission,
+    // BUKAN nama role, agar role kustom dengan hak koreksi ikut ter-cover.
+    const canCorrect = permissions.includes('attendance.correct');
+    if (!canCorrect) {
+      // Fail-closed: tanpa hak koreksi DAN tanpa profil tutor tidak ada
+      // dasar mengisi absensi sesi apa pun.
+      if (!tutor) {
+        throw new ForbiddenException(
+          'Hanya tutor pengampu atau admin akademik yang bisa mengisi absensi.',
+        );
+      }
       const assigned = await this.prisma.groupTutor.findUnique({
         where: {
           groupId_tutorId: { groupId: session.groupId, tutorId: tutor.id },
@@ -271,13 +280,15 @@ export class AttendanceService {
     if (session.status === 'CANCELLED') {
       throw new BadRequestException('Sesi dibatalkan — absensi tidak bisa diisi.');
     }
-    // Tutor hanya boleh menandai kehadirannya sendiri; admin (bukan tutor)
-    // boleh menandai tutor penanggung jawab sesi manapun.
+    // Tutor hanya boleh menandai kehadirannya sendiri; pemegang hak koreksi
+    // (admin akademik/owner) boleh menandai tutor penanggung jawab sesi
+    // manapun — termasuk akun multi-peran yang kebetulan juga tutor.
     const tutor = await this.prisma.tutor.findUnique({
       where: { userId: actor.id },
       select: { id: true },
     });
-    if (tutor && tutor.id !== session.tutorId) {
+    const canCorrect = actor.permissions.includes('attendance.correct');
+    if (!canCorrect && tutor && tutor.id !== session.tutorId) {
       throw new ForbiddenException(
         'Anda hanya bisa menandai kehadiran sesi yang Anda ajar.',
       );
@@ -316,11 +327,15 @@ export class AttendanceService {
    * dan payroll. Tutor hanya melihat miliknya sendiri.
    */
   async listTutorAttendance(
-    actor: { id: string; roles: string[] },
+    actor: { id: string; roles: string[]; permissions?: string[] },
     opts: { from?: string; to?: string; tutorId?: string },
   ) {
     let tutorId = opts.tutorId;
-    if (actor.roles.includes('TUTOR')) {
+    // Role TUTOR memaksa rekap hanya milik sendiri — KECUALI bila akun juga
+    // memegang hak koreksi (admin akademik/owner multi-peran): mereka sedang
+    // bertindak sebagai staf dan boleh memantau semua tutor.
+    const canCorrect = actor.permissions?.includes('attendance.correct');
+    if (actor.roles.includes('TUTOR') && !canCorrect) {
       const tutor = await this.prisma.tutor.findUnique({
         where: { userId: actor.id },
         select: { id: true },

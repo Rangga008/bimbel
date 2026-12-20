@@ -113,59 +113,69 @@ export function AttendanceRecapBox() {
     <div className="flex flex-col gap-4">
       <div>
         <h2 className="text-xl font-semibold tracking-tight">Rekap Kehadiran</h2>
-        <p className="text-sm text-muted-foreground">Filter per siswa / kelompok / tutor / rentang tanggal — klik sesi untuk detail per siswa.</p>
+        <p className="text-sm text-muted-foreground">Pilih siswa / kelompok / rentang tanggal, lalu tampilkan rekapnya — pola kehadiran terbaca sekilas dalam matrix buku-absensi.</p>
       </div>
-      <div className="grid gap-2 sm:grid-cols-3">
-        {canPickPeople ? (
-        <div className="flex flex-col gap-1.5">
-          <Label>Siswa</Label>
-          <ComboboxField
-            id="recap-student"
-            value={f.studentId}
-            onChange={(v) => setF({ ...f, studentId: v })}
-            options={(studentsQ.data ?? []).map((s) => ({ value: s.id, label: s.user.name, imageUrl: s.user.avatarUrl }))}
-            placeholder="- Semua siswa -"
-          />
-        </div>
-        ) : null}
-        <div className="flex flex-col gap-1.5">
-          <Label>Kelompok</Label>
-          <ComboboxField
-            id="recap-group"
-            value={f.groupId}
-            onChange={(v) => setF({ ...f, groupId: v })}
-            options={(groupsQ.data ?? []).map((g) => ({ value: g.id, label: g.name }))}
-            placeholder="- Semua kelompok -"
-          />
-        </div>
-        {canPickPeople ? (
-        <div className="flex flex-col gap-1.5">
-          <Label>Tutor</Label>
-          <ComboboxField
-            id="recap-tutor"
-            value={f.tutorId}
-            onChange={(v) => setF({ ...f, tutorId: v })}
-            options={(tutorsQ.data ?? []).map((t) => ({ value: t.id, label: t.user.name, imageUrl: t.user.avatarUrl }))}
-            placeholder="- Semua tutor -"
-          />
-        </div>
-        ) : null}
-        <div className="flex flex-col gap-1.5"><Label>Dari tanggal</Label><Input type="date" value={f.from} onChange={(e) => setF({ ...f, from: e.target.value })} /></div>
-        <div className="flex flex-col gap-1.5"><Label>Sampai tanggal</Label><Input type="date" value={f.to} onChange={(e) => setF({ ...f, to: e.target.value })} /></div>
-      </div>
-      <div className="flex items-center gap-2">
-        <Button size="sm" disabled={!filterReady} onClick={() => setApplied({ ...f })}>
-          Tampilkan Rekap
-        </Button>
-        {applied ? (
-          <Button size="sm" variant="ghost" onClick={() => setApplied(null)}>
-            Reset
-          </Button>
-        ) : null}
-        {!applied ? (
-          <p className="text-xs text-muted-foreground">Pilih tanggal/kelompok/siswa dulu, lalu klik Tampilkan.</p>
-        ) : null}
-      </div>
+      <Card className="border-brand-blue-200/60 bg-brand-blue-50/40 dark:border-brand-blue-900 dark:bg-brand-blue-950/20">
+        <CardContent className="flex flex-col gap-3 pt-4">
+          <p className="text-sm font-medium">Pilih data yang direkap</p>
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+            {canPickPeople ? (
+              <ComboboxField
+                id="recap-student"
+                label="Siswa"
+                value={f.studentId}
+                onChange={(v) => setF({ ...f, studentId: v })}
+                options={(studentsQ.data ?? []).map((s) => ({ value: s.id, label: s.user.name, imageUrl: s.user.avatarUrl }))}
+                placeholder="Semua siswa"
+              />
+            ) : null}
+            <ComboboxField
+              id="recap-group"
+              label="Kelompok"
+              value={f.groupId}
+              onChange={(v) => setF({ ...f, groupId: v })}
+              options={(groupsQ.data ?? []).map((g) => ({ value: g.id, label: g.name }))}
+              placeholder="Semua kelompok"
+            />
+            {canPickPeople ? (
+              <ComboboxField
+                id="recap-tutor"
+                label="Tutor"
+                value={f.tutorId}
+                onChange={(v) => setF({ ...f, tutorId: v })}
+                options={(tutorsQ.data ?? []).map((t) => ({ value: t.id, label: t.user.name, imageUrl: t.user.avatarUrl }))}
+                placeholder="Semua tutor"
+              />
+            ) : null}
+            <div className="flex flex-col gap-1.5">
+              <Label className="text-xs font-medium">Dari tanggal</Label>
+              <Input type="date" className="h-9" value={f.from} onChange={(e) => setF({ ...f, from: e.target.value })} />
+            </div>
+            <div className="flex flex-col gap-1.5">
+              <Label className="text-xs font-medium">Sampai tanggal</Label>
+              <Input type="date" className="h-9" value={f.to} onChange={(e) => setF({ ...f, to: e.target.value })} />
+            </div>
+            <div className="flex items-end gap-2">
+              <Button size="sm" className="h-9" disabled={!filterReady} onClick={() => setApplied({ ...f })}>
+                Tampilkan Rekap
+              </Button>
+              {applied || filterReady ? (
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  className="h-9"
+                  onClick={() => { setF({ studentId: '', groupId: '', tutorId: '', from: '', to: '' }); setApplied(null); }}
+                >
+                  Reset
+                </Button>
+              ) : null}
+            </div>
+          </div>
+          {!applied ? (
+            <p className="text-xs text-muted-foreground">Boleh memilih beberapa sekaligus — mis. kelompok + rentang tanggal — rekap tidak dimuat sebelum Anda memilih.</p>
+          ) : null}
+        </CardContent>
+      </Card>
       {q.isLoading ? <Skeleton className="h-20 w-full" /> : null}
       {q.data ? (
         <div className="flex flex-wrap gap-2">

@@ -19,6 +19,9 @@ import { ConfirmDialog } from "@/components/shared/confirm-dialog";
 import { apiFetch, ApiError, resolveAssetUrl } from "@/lib/api-client";
 import { useDebouncedValue } from "@/lib/use-debounced-value";
 import type { MediaAssetItem } from "@/components/shared/image-picker-field";
+import { FilterSheet } from "@/components/shared/filter-sheet";
+import { ComboboxField } from "@/components/shared/combobox-field";
+import { useSheetDraft } from "@/lib/use-sheet-draft";
 
 const ACCEPTED =
 	"image/jpeg,image/png,image/webp,image/gif,image/svg+xml,application/pdf,.pdf";
@@ -67,6 +70,11 @@ export function MediaLibraryManager({
 	const [to, setTo] = useState("");
 	const [ext, setExt] = useState("");
 	const [uploader, setUploader] = useState("");
+	// Draft komposisi filter di dalam sheet — diterapkan saat sheet ditutup.
+	const filterDraft = useSheetDraft(
+		{ from, to, ext, uploader },
+		(v) => { setFrom(v.from); setTo(v.to); setExt(v.ext); setUploader(v.uploader); },
+	);
 	const [deleteTarget, setDeleteTarget] = useState<MediaAssetItem | null>(null);
 	const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -153,69 +161,43 @@ export function MediaLibraryManager({
 						className="pl-9"
 					/>
 				</div>
-				<div className="flex flex-col gap-1">
+			<FilterSheet
+				title="Filter Pustaka Media"
+				activeCount={[from, to, ext, uploader].filter(Boolean).length}
+				chips={[
+					...(from ? [{ label: `Dari ${from}`, onRemove: () => setFrom("") }] : []),
+					...(to ? [{ label: `Sampai ${to}`, onRemove: () => setTo("") }] : []),
+					...(ext ? [{ label: `Tipe ${ext.toUpperCase()}`, onRemove: () => setExt("") }] : []),
+					...(uploader ? [{ label: `Asal ${uploader}`, onRemove: () => setUploader("") }] : []),
+				]}
+				onReset={() => { filterDraft.reset(); setFrom(""); setTo(""); setExt(""); setUploader(""); }}
+				onApply={filterDraft.apply}
+			>
+				<div className="flex flex-col gap-1.5">
 					<span className="text-xs font-medium text-muted-foreground">Dari tanggal</span>
-					<Input
-						type="date"
-						value={from}
-						onChange={(e) => setFrom(e.target.value)}
-						className="w-40"
-					/>
+					<Input type="date" value={filterDraft.values.from} onChange={(e) => filterDraft.set('from', e.target.value)} />
 				</div>
-				<div className="flex flex-col gap-1">
+				<div className="flex flex-col gap-1.5">
 					<span className="text-xs font-medium text-muted-foreground">Sampai tanggal</span>
-					<Input
-						type="date"
-						value={to}
-						onChange={(e) => setTo(e.target.value)}
-						className="w-40"
-					/>
+					<Input type="date" value={filterDraft.values.to} onChange={(e) => filterDraft.set('to', e.target.value)} />
 				</div>
-				<div className="flex flex-col gap-1">
-					<span className="text-xs font-medium text-muted-foreground">Tipe file</span>
-					<select
-						value={ext}
-						onChange={(e) => setExt(e.target.value)}
-						className="h-9 w-40 rounded-md border border-input bg-background px-3 text-sm"
-					>
-						<option value="">Semua tipe</option>
-						<option value="jpg">JPG</option>
-						<option value="png">PNG</option>
-						<option value="webp">WebP</option>
-						<option value="gif">GIF</option>
-						<option value="svg">SVG</option>
-						<option value="pdf">PDF</option>
-						<option value="doc">DOC</option>
-						<option value="docx">DOCX</option>
-					</select>
-				</div>
-				<div className="flex flex-col gap-1">
-					<span className="text-xs font-medium text-muted-foreground">Asal (pengupload)</span>
-					<select
-						value={uploader}
-						onChange={(e) => setUploader(e.target.value)}
-						className="h-9 w-44 rounded-md border border-input bg-background px-3 text-sm"
-					>
-						<option value="">Semua asal</option>
-						{(uploadersQ.data ?? []).map((u) => (
-							<option key={u} value={u}>{u}</option>
-						))}
-					</select>
-				</div>
-				{(from || to || ext || uploader) && (
-					<Button
-						variant="ghost"
-						size="sm"
-						onClick={() => {
-							setFrom("");
-							setTo("");
-							setExt("");
-							setUploader("");
-						}}
-					>
-						Reset Filter
-					</Button>
-				)}
+				<ComboboxField
+					id="media-filter-ext"
+					label="Tipe file"
+					value={filterDraft.values.ext}
+					onChange={(v) => filterDraft.set('ext', v)}
+					options={['jpg', 'png', 'webp', 'gif', 'svg', 'pdf', 'doc', 'docx'].map((x) => ({ value: x, label: x.toUpperCase() }))}
+					placeholder="Semua tipe"
+				/>
+				<ComboboxField
+					id="media-filter-uploader"
+					label="Asal (pengupload)"
+					value={filterDraft.values.uploader}
+					onChange={(v) => filterDraft.set('uploader', v)}
+					options={(uploadersQ.data ?? []).map((u) => ({ value: u, label: u }))}
+					placeholder="Semua asal"
+				/>
+			</FilterSheet>
 			</div>
 
 			{listQ.isLoading ? (

@@ -10,6 +10,9 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
+import { FilterSheet } from '@/components/shared/filter-sheet';
+import { ComboboxField } from '@/components/shared/combobox-field';
+import { useSheetDraft } from '@/lib/use-sheet-draft';
 import { SkeletonCards } from '@/components/shared/skeletons';
 import { EmptyState } from '@/components/shared/empty-state';
 import { ListPager } from '@/components/shared/list-pager';
@@ -96,9 +99,15 @@ function KelasCell({ student, td }: { student: StudentItem; td: string }) {
     <td className={td}>
       <span className="flex max-w-56 flex-wrap gap-1">
         {names.slice(0, 3).map((n, i) => (
-          <Badge key={`${n}-${i}`} variant="outline" className="whitespace-normal text-left text-xs font-normal">
+          // Badge bawaan ber-h-5 tetap + overflow-hidden — teks panjang yang
+          // wrap terpotong dan bertumpuk. Chip ini memang dirancang multi-baris.
+          <span
+            key={`${n}-${i}`}
+            className="inline-flex max-w-full items-center rounded-full border border-border bg-input/30 px-2 py-0.5 text-left text-xs leading-tight break-words"
+            title={n}
+          >
             {n}
-          </Badge>
+          </span>
         ))}
         {names.length > 3 ? (
           <Badge variant="outline" className="text-xs font-normal" title={names.slice(3).join(', ')}>
@@ -124,9 +133,12 @@ function JenjangCell({ student, td }: { student: StudentItem; td: string }) {
     <td className={td}>
       <span className="flex max-w-40 flex-wrap gap-1">
         {[...names].map((n) => (
-          <Badge key={n} variant="secondary" className="whitespace-normal text-left text-xs font-normal">
+          <span
+            key={n}
+            className="inline-flex max-w-full items-center rounded-full border border-transparent bg-secondary px-2 py-0.5 text-left text-xs leading-tight text-secondary-foreground break-words"
+          >
             {n}
-          </Badge>
+          </span>
         ))}
       </span>
     </td>
@@ -189,6 +201,17 @@ export function StudentsManager({ canManage, basePath }: { canManage: boolean; b
   const [page, setPage] = useState(0);
   const [pageSize, setPageSize] = useState(10);
   const [sort, setSort] = useState<'newest' | 'az' | 'za'>('newest');
+  // Draft komposisi filter di dalam sheet — diterapkan saat sheet ditutup.
+  const filterDraft = useSheetDraft(
+    { levelFilter, groupFilter, packageFilter, sort },
+    (v) => {
+      setLevelFilter(v.levelFilter);
+      setGroupFilter(v.groupFilter);
+      setPackageFilter(v.packageFilter);
+      setSort(v.sort as 'newest' | 'az' | 'za');
+      setPage(0);
+    },
+  );
   const students = studentsQuery.data ?? [];
   const sortedStudents = sort === 'newest' ? students : [...students].sort((a, b) => {
     const cmp = a.user.name.localeCompare(b.user.name, 'id');
@@ -324,85 +347,80 @@ export function StudentsManager({ canManage, basePath }: { canManage: boolean; b
             className="pl-9"
           />
         </div>
-        <select
-          value={sort}
-          onChange={(e) => {
-            setSort(e.target.value as 'newest' | 'az' | 'za');
-            setPage(0);
-          }}
-          className="h-9 rounded-md border border-input bg-background px-2 text-sm"
-          title="Urutan data"
+        <FilterSheet
+          title="Filter & Urutan Siswa"
+          activeCount={(levelFilter ? 1 : 0) + (groupFilter ? 1 : 0) + (packageFilter ? 1 : 0) + (sort !== 'newest' ? 1 : 0)}
+          chips={[
+            sort !== 'newest'
+              ? { label: `Urutan: ${sort === 'az' ? 'Nama A-Z' : 'Nama Z-A'}`, onRemove: () => { setSort('newest'); setPage(0); } }
+              : null,
+            levelFilter
+              ? { label: `Jenjang: ${(levelsQuery.data ?? []).find((l) => l.id === levelFilter)?.name ?? '…'}`, onRemove: () => { setLevelFilter(''); setPage(0); } }
+              : null,
+            groupFilter
+              ? { label: `Kelompok: ${(groupsFilterQuery.data ?? []).find((g) => g.id === groupFilter)?.name ?? '…'}`, onRemove: () => { setGroupFilter(''); setPage(0); } }
+              : null,
+            packageFilter
+              ? { label: `Paket: ${(packagesQuery.data ?? []).find((pk) => pk.id === packageFilter)?.name ?? '…'}`, onRemove: () => { setPackageFilter(''); setPage(0); } }
+              : null,
+          ].filter((c): c is { label: string; onRemove: () => void } => !!c)}
+          onReset={
+            levelFilter || groupFilter || packageFilter || sort !== 'newest'
+              ? () => {
+                  filterDraft.reset();
+                  setLevelFilter('');
+                  setGroupFilter('');
+                  setPackageFilter('');
+                  setSort('newest');
+                  setPage(0);
+                }
+              : undefined
+          }
+          onApply={filterDraft.apply}
         >
-          <option value="newest">Terbaru</option>
-          <option value="az">Nama A-Z</option>
-          <option value="za">Nama Z-A</option>
-        </select>
-        <select
-          value={levelFilter}
-          onChange={(e) => {
-            setLevelFilter(e.target.value);
-            setPage(0);
-          }}
-          className="h-9 rounded-md border border-input bg-background px-2 text-sm"
-        >
-          <option value="">Semua Jenjang</option>
-          {[...(levelsQuery.data ?? [])]
-            .sort((a, b) => a.name.localeCompare(b.name))
-            .map((l) => (
-              <option key={l.id} value={l.id}>
-                {l.name}
-              </option>
-            ))}
-        </select>
-        <select
-          value={groupFilter}
-          onChange={(e) => {
-            setGroupFilter(e.target.value);
-            setPage(0);
-          }}
-          className="h-9 rounded-md border border-input bg-background px-2 text-sm"
-        >
-          <option value="">Semua Kelompok</option>
-          {[...(groupsFilterQuery.data ?? [])]
-            .sort((a, b) => a.name.localeCompare(b.name))
-            .map((g) => (
-              <option key={g.id} value={g.id}>
-                {g.name}
-              </option>
-            ))}
-        </select>
-        <select
-          value={packageFilter}
-          onChange={(e) => {
-            setPackageFilter(e.target.value);
-            setPage(0);
-          }}
-          className="h-9 rounded-md border border-input bg-background px-2 text-sm"
-        >
-          <option value="">Semua Paket</option>
-          {[...(packagesQuery.data ?? [])]
-            .sort((a, b) => a.name.localeCompare(b.name))
-            .map((pk) => (
-              <option key={pk.id} value={pk.id}>
-                {pk.name}
-                {pk.level ? ` — ${pk.level.name}` : ''}
-              </option>
-            ))}
-        </select>
-        {levelFilter || groupFilter || packageFilter ? (
-          <button
-            type="button"
-            onClick={() => {
-              setLevelFilter('');
-              setGroupFilter('');
-              setPackageFilter('');
-              setPage(0);
-            }}
-            className="text-xs text-muted-foreground underline underline-offset-2 hover:text-foreground"
-          >
-            Reset filter
-          </button>
-        ) : null}
+          <label className="flex flex-col gap-1 text-xs">
+            Urutan
+            <select
+              value={filterDraft.values.sort}
+              onChange={(e) => filterDraft.set('sort', e.target.value)}
+              className="h-9 rounded-md border border-input bg-background px-2 text-sm"
+            >
+              <option value="newest">Terbaru</option>
+              <option value="az">Nama A-Z</option>
+              <option value="za">Nama Z-A</option>
+            </select>
+          </label>
+          <ComboboxField
+            id="siswa-filter-jenjang"
+            label="Jenjang"
+            value={filterDraft.values.levelFilter}
+            onChange={(v) => filterDraft.set('levelFilter', v)}
+            options={[...(levelsQuery.data ?? [])]
+              .sort((a, b) => a.name.localeCompare(b.name))
+              .map((l) => ({ value: l.id, label: l.name }))}
+            placeholder="Semua Jenjang"
+          />
+          <ComboboxField
+            id="siswa-filter-kelompok"
+            label="Kelompok"
+            value={filterDraft.values.groupFilter}
+            onChange={(v) => filterDraft.set('groupFilter', v)}
+            options={[...(groupsFilterQuery.data ?? [])]
+              .sort((a, b) => a.name.localeCompare(b.name))
+              .map((g) => ({ value: g.id, label: g.name }))}
+            placeholder="Semua Kelompok"
+          />
+          <ComboboxField
+            id="siswa-filter-paket"
+            label="Paket"
+            value={filterDraft.values.packageFilter}
+            onChange={(v) => filterDraft.set('packageFilter', v)}
+            options={[...(packagesQuery.data ?? [])]
+              .sort((a, b) => a.name.localeCompare(b.name))
+              .map((pk) => ({ value: pk.id, label: `${pk.name}${pk.level ? ` — ${pk.level.name}` : ''}` }))}
+            placeholder="Semua Paket"
+          />
+        </FilterSheet>
       </div>
 
       {studentsQuery.isLoading ? <SkeletonCards /> : null}

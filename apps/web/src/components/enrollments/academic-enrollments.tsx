@@ -26,6 +26,8 @@ import { PrintStatementButton } from "./statement-print";
 import { apiFetch, ApiError } from "@/lib/api-client";
 import type { GroupListItem } from "@/lib/phase1b-types";
 import { ENROLLMENT_STATUS_META, type StaffEnrollment } from "./finance-enrollments";
+import { FilterSheet } from "@/components/shared/filter-sheet";
+import { useSheetDraft } from "@/lib/use-sheet-draft";
 
 const CATEGORY_LABEL: Record<string, string> = {
 	REGULER: "Reguler",
@@ -104,6 +106,17 @@ export function AcademicEnrollments() {
 	const [sort, setSort] = useState<"newest" | "az" | "za">("newest");
 	const [dateFrom, setDateFrom] = useState("");
 	const [dateTo, setDateTo] = useState("");
+	// Draft komposisi filter di dalam sheet — diterapkan saat sheet ditutup.
+	const filterDraft = useSheetDraft(
+		{ sort, programId, dateFrom, dateTo },
+		(v) => {
+			setSort(v.sort as "newest" | "az" | "za");
+			setProgramId(v.programId);
+			setDateFrom(v.dateFrom);
+			setDateTo(v.dateTo);
+			setPage(0);
+		},
+	);
 	const q = search.trim().toLowerCase();
 	const items = allItems
 		.filter((e) => (status === "" ? true : e.status === status))
@@ -168,56 +181,57 @@ export function AcademicEnrollments() {
 						setPage(0);
 					}}
 				/>
-				<select
-					value={sort}
-					onChange={(e) => {
-						setSort(e.target.value as "newest" | "az" | "za");
-						setPage(0);
-					}}
-					className="h-9 rounded-md border border-input bg-background px-2 text-sm"
-					title="Urutan data"
+				<FilterSheet
+					title="Filter Pendaftaran"
+					activeCount={[sort !== 'newest' ? '1' : '', programId, dateFrom, dateTo].filter(Boolean).length}
+					chips={[
+						...(sort !== 'newest' ? [{ label: `Urutan: ${sort === 'az' ? 'Nama A-Z' : 'Nama Z-A'}`, onRemove: () => { setSort('newest'); setPage(0); } }] : []),
+						...(programId ? [{ label: `Program: ${programOptions.find(([id]) => id === programId)?.[1] ?? 'terpilih'}`, onRemove: () => { setProgramId(''); setPage(0); } }] : []),
+						...(dateFrom ? [{ label: `Dari ${dateFrom}`, onRemove: () => { setDateFrom(''); setPage(0); } }] : []),
+						...(dateTo ? [{ label: `Sampai ${dateTo}`, onRemove: () => { setDateTo(''); setPage(0); } }] : []),
+					]}
+					onReset={() => { filterDraft.reset(); setSort('newest'); setProgramId(''); setDateFrom(''); setDateTo(''); setPage(0); }}
+					onApply={filterDraft.apply}
 				>
-					<option value="newest">Terbaru</option>
-					<option value="az">Nama A-Z</option>
-					<option value="za">Nama Z-A</option>
-				</select>
-				<div className="flex items-center gap-1 text-xs text-muted-foreground">
-					<Input
-						type="date"
-						className="h-9 w-36"
-						value={dateFrom}
-						onChange={(e) => {
-							setDateFrom(e.target.value);
-							setPage(0);
-						}}
-						title="Dari tanggal daftar"
-					/>
-					<span>—</span>
-					<Input
-						type="date"
-						className="h-9 w-36"
-						value={dateTo}
-						onChange={(e) => {
-							setDateTo(e.target.value);
-							setPage(0);
-						}}
-						title="Sampai tanggal daftar"
-					/>
-				</div>
-				<div className="w-full sm:w-56">
+					<div className="flex flex-col gap-1.5">
+						<span className="text-xs font-medium text-muted-foreground">Urutan</span>
+						<select
+							value={filterDraft.values.sort}
+							onChange={(e) => filterDraft.set('sort', e.target.value)}
+							className="h-9 w-full rounded-md border border-input bg-background px-2 text-sm"
+						>
+							<option value="newest">Terbaru</option>
+							<option value="az">Nama A-Z</option>
+							<option value="za">Nama Z-A</option>
+						</select>
+					</div>
+					<div className="flex flex-col gap-1.5">
+						<span className="text-xs font-medium text-muted-foreground">Dari tanggal daftar</span>
+						<Input
+							type="date"
+							className="h-9"
+							value={filterDraft.values.dateFrom}
+							onChange={(e) => filterDraft.set('dateFrom', e.target.value)}
+						/>
+					</div>
+					<div className="flex flex-col gap-1.5">
+						<span className="text-xs font-medium text-muted-foreground">Sampai tanggal daftar</span>
+						<Input
+							type="date"
+							className="h-9"
+							value={filterDraft.values.dateTo}
+							onChange={(e) => filterDraft.set('dateTo', e.target.value)}
+						/>
+					</div>
 					<ComboboxField
 						id="academic-enr-program-filter"
-						value={programId}
-						onChange={setProgramId}
+						label="Program"
+						value={filterDraft.values.programId}
+						onChange={(v) => filterDraft.set('programId', v)}
 						options={programOptions.map(([id, name]) => ({ value: id, label: name }))}
 						placeholder="Semua program"
 					/>
-				</div>
-				{(search || programId || dateFrom || dateTo) ? (
-					<Button variant="ghost" size="sm" onClick={() => { setSearch(""); setProgramId(""); setDateFrom(""); setDateTo(""); }}>
-						Reset filter
-					</Button>
-				) : null}
+				</FilterSheet>
 			</div>
 
 			{listQ.isLoading ? <Skeleton className="h-40 w-full" /> : null}

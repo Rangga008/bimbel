@@ -66,13 +66,17 @@ export class SessionsService {
       };
     }
     if (actor.roles.includes('SISWA')) {
+      const scope = await this.tutorScope.forStudent(actor);
+      // null = akun ini juga tutor — scope mengajarnya yang berlaku, bukan
+      // scope belajarnya. Memasang filter keluarga kosong di sini menyembunyikan
+      // SEMUA sesi (termasuk sesi yang dia ajar) untuk akun multi-peran.
+      if (!scope) return null;
       const student = await this.prisma.student.findUnique({
         where: { userId: actor.id },
         select: { id: true },
       });
-      const scope = await this.tutorScope.forStudent(actor);
       return {
-        groupIds: scope ? scope.groupIds : [],
+        groupIds: scope.groupIds,
         studentIds: student ? [student.id] : [],
       };
     }
@@ -87,34 +91,46 @@ export class SessionsService {
     const family = await this.familyScope(actor);
     if (
       family !== null &&
+      !scope &&
       q.groupId &&
       !family.groupIds.includes(q.groupId)
     ) {
       return [];
     }
+    // Komposisi UNION untuk akun multi-peran: sesi terlihat bila masuk scope
+    // mengajar (tutor) ATAU scope keluarga (ortu/siswa). Meng-AND-kan keduanya
+    // membuat akun tutor+yang-ortu praktis tidak melihat sesi apa pun.
+    const visibilityOr: Record<string, unknown>[] = [];
+    if (scope) {
+      visibilityOr.push({
+        OR: [
+          { groupId: { in: scope.groupIds } },
+          { tutorId: scope.tutorId },
+        ],
+      });
+    }
+    if (family !== null) {
+      visibilityOr.push({
+        groupId: { in: family.groupIds },
+        students: { some: { studentId: { in: family.studentIds } } },
+      });
+    }
+    const visibility =
+      visibilityOr.length === 0
+        ? {}
+        : visibilityOr.length === 1
+          ? visibilityOr[0]
+          : { OR: visibilityOr };
     return this.prisma.session.findMany({
       where: {
         ...(q.groupId ? { groupId: q.groupId } : {}),
-        ...(family !== null ? { groupId: { in: family.groupIds } } : {}),
         ...(q.tutorId ? { tutorId: q.tutorId } : {}),
         ...(q.roomId ? { roomId: q.roomId } : {}),
-        // Siswa/ortu hanya melihat sesi yang memang menjadwalkan anaknya
-        // (roster per-sesi — bukan sekadar anggota kelompok).
-        ...(family !== null
-          ? { students: { some: { studentId: { in: family.studentIds } } } }
-          : {}),
         // Detail siswa: sesi yang memasukkan siswa ini ke roster.
         ...(q.studentId
           ? { students: { some: { studentId: q.studentId } } }
           : {}),
-        ...(scope
-          ? {
-              OR: [
-                { groupId: { in: scope.groupIds } },
-                { tutorId: scope.tutorId },
-              ],
-            }
-          : {}),
+        ...visibility,
         ...(q.from || q.to
           ? {
               startsAt: {
@@ -138,21 +154,23 @@ export class SessionsService {
     if (!s) throw new NotFoundException('Sesi tidak ditemukan.');
     if (actor) {
       const scope = await this.tutorScope.for(actor);
-      if (scope) {
-        const inGroup = scope.groupIds.includes(s.groupId);
-        const isTeacher = s.tutorId === scope.tutorId;
-        if (!inGroup && !isTeacher)
-          throw new NotFoundException('Sesi tidak ditemukan.');
-      }
       const family = await this.familyScope(actor);
-      if (
-        family !== null &&
-        (!family.groupIds.includes(s.groupId) ||
-          !(s as { students?: { studentId: string }[] }).students?.some((st) =>
-            family.studentIds.includes(st.studentId),
-          ))
-      ) {
-        throw new NotFoundException('Sesi tidak ditemukan.');
+      // UNION untuk multi-peran: boleh bila terlihat sebagai tutor ATAU
+      // sebagai keluarga. Diperiksa terpisah lalu digabung — dua throw
+      // berurutan (interseksi) menutup sesi mengajar tutor yang juga ortu.
+      if (scope || family !== null) {
+        const tutorVisible = scope
+          ? scope.groupIds.includes(s.groupId) || s.tutorId === scope.tutorId
+          : false;
+        const familyVisible =
+          family !== null &&
+          family.groupIds.includes(s.groupId) &&
+          !!(s as { students?: { studentId: string }[] }).students?.some(
+            (st) => family.studentIds.includes(st.studentId),
+          );
+        if (!tutorVisible && !familyVisible) {
+          throw new NotFoundException('Sesi tidak ditemukan.');
+        }
       }
     }
     return s;

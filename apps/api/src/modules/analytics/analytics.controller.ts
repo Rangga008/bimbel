@@ -24,6 +24,10 @@ function parseExamIds(raw?: string) {
   return ids.length ? ids : undefined;
 }
 
+/** Parse pasangan ujian pembanding: compareA (awal) + compareB (akhir). */
+const parseCompare = (a?: string, b?: string) =>
+  a && b ? { a, b } : undefined;
+
 /**
  * Analytics endpoints for per-question analysis and student performance
  * Uses data from Fase 3 (exam_attempts, exam_answers) as source
@@ -262,6 +266,8 @@ export class AnalyticsController {
     @Query('category') category = '',
     @Query('basic') basic?: string,
     @Query('exams') exams?: string,
+    @Query('compareA') compareA?: string,
+    @Query('compareB') compareB?: string,
   ) {
     await this.analytics.assertStudentPerformanceAccess(user, studentId);
     return this.analytics.getStudentLearningReport(
@@ -269,6 +275,7 @@ export class AnalyticsController {
       category,
       basic,
       parseExamIds(exams),
+      parseCompare(compareA, compareB),
     );
   }
 
@@ -283,6 +290,8 @@ export class AnalyticsController {
     @Query('category') category = '',
     @Query('basic') basic: string | undefined,
     @Query('exams') exams: string | undefined,
+    @Query('compareA') compareA: string | undefined,
+    @Query('compareB') compareB: string | undefined,
     @Req() req: Request,
     @Res({ passthrough: true }) res: Response,
   ) {
@@ -292,6 +301,7 @@ export class AnalyticsController {
       category,
       basic,
       parseExamIds(exams),
+      parseCompare(compareA, compareB),
     );
     res.set({ 'Content-Type': 'text/html; charset=utf-8' });
     res.send(await this.analytics.renderLearningReportHtml(report, this.reqOrigin(req)));
@@ -308,6 +318,8 @@ export class AnalyticsController {
     @Query('category') category = '',
     @Query('basic') basic: string | undefined,
     @Query('exams') exams: string | undefined,
+    @Query('compareA') compareA: string | undefined,
+    @Query('compareB') compareB: string | undefined,
     @Req() req: Request,
     @Res({ passthrough: true }) res: Response,
   ) {
@@ -317,6 +329,7 @@ export class AnalyticsController {
       category,
       basic,
       parseExamIds(exams),
+      parseCompare(compareA, compareB),
     );
     res.set({ 'Content-Type': 'text/html; charset=utf-8' });
     res.send(await this.analytics.renderLearningReportHtml(report, this.reqOrigin(req)));
@@ -330,6 +343,8 @@ export class AnalyticsController {
     @Query('category') category = '',
     @Query('basic') basic: string | undefined,
     @Query('exams') exams: string | undefined,
+    @Query('compareA') compareA: string | undefined,
+    @Query('compareB') compareB: string | undefined,
     @Req() req: Request,
     @Res({ passthrough: true }) res: Response,
   ) {
@@ -338,6 +353,7 @@ export class AnalyticsController {
       category,
       basic,
       parseExamIds(exams),
+      parseCompare(compareA, compareB),
     );
     res.set({ 'Content-Type': 'text/html; charset=utf-8' });
     res.send(await this.analytics.renderLearningReportHtml(report, this.reqOrigin(req)));

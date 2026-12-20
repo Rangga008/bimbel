@@ -8,6 +8,7 @@ import { useQuery } from '@tanstack/react-query';
 import { Skeleton } from '@/components/ui/skeleton';
 import { EmptyState } from '@/components/shared/empty-state';
 import { ComboboxField } from '@/components/shared/combobox-field';
+import { FilterSheet } from '@/components/shared/filter-sheet';
 import { apiFetch } from '@/lib/api-client';
 import {
   applyDrill,
@@ -123,22 +124,36 @@ function DrillQuickSelect({
   current,
   options,
   onPick,
+  vertical = false,
 }: {
   label: string;
   current: string;
   options: { id: string; name: string }[];
   onPick: (id: string) => void;
+  /** true = lebar penuh berlabel (di dalam sheet); false = ringkas sebaris. */
+  vertical?: boolean;
 }) {
+  const field = (
+    <ComboboxField
+      id={`drill-${label}`}
+      value={current === '' || current === DRILL_ALL || current === DRILL_NONE ? '' : current}
+      onChange={(v) => onPick(v || DRILL_ALL)}
+      options={options.map((o) => ({ value: o.id, label: o.name }))}
+      placeholder={label}
+      emptyText="Tidak ada yang cocok."
+    />
+  );
+  if (vertical) {
+    return (
+      <div className="flex flex-col gap-1.5">
+        <span className="text-xs font-medium text-muted-foreground">{label.replace(/^Semua /, '')}</span>
+        {field}
+      </div>
+    );
+  }
   return (
     <div className="min-w-0 flex-1 sm:w-40 sm:flex-none" aria-label={label}>
-      <ComboboxField
-        id={`drill-${label}`}
-        value={current === '' || current === DRILL_ALL || current === DRILL_NONE ? '' : current}
-        onChange={(v) => onPick(v || DRILL_ALL)}
-        options={options.map((o) => ({ value: o.id, label: o.name }))}
-        placeholder={label}
-        emptyText="Tidak ada yang cocok."
-      />
+      {field}
     </div>
   );
 }
@@ -150,12 +165,15 @@ export function DrillQuickFilter({
   categories,
   value,
   onChange,
+  vertical = false,
 }: {
   items: TaxonomyItem[];
   levels?: HierarchyLevel[];
   categories?: ContentCategoryItem[];
   value: DrillValue;
   onChange: (v: DrillValue) => void;
+  /** true = susun vertikal lebar penuh (untuk di dalam sheet). */
+  vertical?: boolean;
 }) {
   const hasMaster = !!levels?.length;
 
@@ -288,13 +306,14 @@ export function DrillQuickFilter({
   };
 
   return (
-    <div className="flex flex-wrap items-center gap-2">
+    <div className={vertical ? 'flex flex-col gap-3' : 'flex flex-wrap items-center gap-2'}>
       {hasMaster ? (
         <DrillQuickSelect
           label="Semua Tingkat"
           current={value.gradeLevelId}
           options={tingkatOpts}
           onPick={(v) => pick('gradeLevelId', v)}
+          vertical={vertical}
         />
       ) : null}
       <DrillQuickSelect
@@ -302,18 +321,21 @@ export function DrillQuickFilter({
         current={value.levelId}
         options={jenjangOpts}
         onPick={(v) => pick('levelId', v)}
+        vertical={vertical}
       />
       <DrillQuickSelect
         label="Semua Mapel"
         current={value.subjectId}
         options={mapelOpts}
         onPick={(v) => pick('subjectId', v)}
+        vertical={vertical}
       />
       <DrillQuickSelect
         label="Semua Tipe"
         current={value.category}
         options={tipeOpts}
         onPick={(v) => pick('category', v)}
+        vertical={vertical}
       />
     </div>
   );
@@ -333,6 +355,9 @@ export function DrillBreadcrumb({
   value: DrillValue;
   onChange: (v: DrillValue) => void;
 }) {
+  // Draft komposisi quick-filter — selama sheet terbuka pilihan menulis
+  // ke sini, bukan ke drill nyata, supaya halaman tidak melompat per pilihan.
+  const [quickDraft, setQuickDraft] = useState<DrillValue | null>(null);
   const masterLevel = levels?.find((l) => l.id === value.levelId);
   const gradeName =
     value.gradeLevelId === DRILL_ALL ? 'Semua Tingkat'
@@ -377,13 +402,33 @@ export function DrillBreadcrumb({
           </span>
         ))}
       </div>
-      <DrillQuickFilter
-        items={items}
-        levels={levels}
-        categories={categories}
-        value={value}
-        onChange={onChange}
-      />
+      <FilterSheet
+        title="Filter Cepat Konten"
+        activeCount={[value.gradeLevelId, value.levelId, value.subjectId, value.category].filter(
+          (v) => v && v !== DRILL_ALL,
+        ).length}
+        onReset={() => { setQuickDraft(null); onChange({ gradeLevelId: '', levelId: '', subjectId: '', category: '' }); }}
+        onApply={() => {
+          // Mode draft: pilihan di dalam sheet tidak melompatkan halaman —
+          // baru diterapkan sekaligus saat sheet ditutup (Selesai).
+          if (quickDraft) {
+            onChange(quickDraft);
+            setQuickDraft(null);
+          }
+        }}
+      >
+        <p className="text-xs text-muted-foreground">
+          Lompat langsung ke kombinasi tingkat/jenjang/mapel/tipe — pilih beberapa sekaligus, diterapkan saat Selesai.
+        </p>
+        <DrillQuickFilter
+          items={items}
+          levels={levels}
+          categories={categories}
+          value={quickDraft ?? value}
+          onChange={(v) => setQuickDraft(v)}
+          vertical
+        />
+      </FilterSheet>
     </div>
   );
 }

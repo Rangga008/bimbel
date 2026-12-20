@@ -13,7 +13,7 @@ import { PembahasanManager } from "@/components/phase3e/pembahasan-manager";
 import { MediaLibraryManager } from "@/components/shared/media-library-manager";
 import { TutorGroupGrades } from "@/components/phase4a/tutor-group-grades";
 import { TutorAnalytics } from "@/components/phase4a/tutor-analytics";
-import { FeedbackMatrix } from "@/components/feedback/feedback-matrix";
+import { ReaderFeedbackTabs } from "@/components/feedback/feedback-tabs";
 import { TutorRankingPage } from "@/components/phase4b/tutor-ranking";
 import { TutorHonorPanel } from "@/components/phase5a/tutor-honor-panel";
 import { ProfilePage } from "@/components/shared/profile-page";
@@ -43,12 +43,7 @@ export default async function TutorMenuPage({
 		return <AttendanceMarker sessionsEndpoint="/sessions/mine" />;
 	if (slug === "rekap-absensi") return <AttendanceRecapBox />;
 	if (slug === "feedback")
-		return (
-			<FeedbackMatrix
-				showGroupPicker
-				title="Feedback Siswa Mingguan"
-			/>
-		);
+		return <ReaderFeedbackTabs matrixTitle="Feedback Siswa Mingguan" />;
 	if (slug === "materi")
 		return <MaterialsManager canManage basePath="/tutor/materi" />;
 	if (slug === "soal") return <QuestionsManager canManage basePath="/tutor/soal" />;

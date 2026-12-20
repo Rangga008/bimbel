@@ -96,7 +96,7 @@ export class AttendanceController {
     @Query('to') to?: string,
   ) {
     return this.attendance.listTutorAttendance(
-      { id: actor.id, roles: actor.roles },
+      { id: actor.id, roles: actor.roles, permissions: actor.permissions },
       { tutorId, from, to },
     );
   }

@@ -61,6 +61,7 @@ export interface LedgerEntryRow {
   description: string;
   occurredAt: string;
   account: { id: string; name: string; code: string | null; type: string };
+  category?: { id: string; name: string; direction: string } | null;
 }
 
 export interface LedgerResponse {

@@ -328,7 +328,7 @@ export function DaySessionEditor({
 							<CalendarClock className="size-4" />
 						</div>
 						<div className="min-w-0 flex-1">
-							<p className="truncate text-sm font-medium">
+							<p className="line-clamp-2 break-words text-sm font-medium leading-snug">
 								{s.group.name}
 								{subjectOf(s) ? (
 									<span className="ml-1.5 text-xs font-normal text-muted-foreground">{subjectOf(s)!.name}</span>

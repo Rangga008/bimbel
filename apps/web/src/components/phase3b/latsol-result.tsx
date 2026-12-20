@@ -6,6 +6,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { score100 } from '@/lib/score';
 import { resolveAssetUrl } from '@/lib/api-client';
 import { MathContent } from '@/components/shared/math-content';
+import { ZoomableImage } from '@/components/shared/zoomable-image';
 import type { LatsolAttemptDetail, LatsolOption, LatsolQuestionPlay } from '@/lib/phase3b-types';
 
 type RevealQ = LatsolQuestionPlay & {
@@ -53,7 +54,7 @@ function OptionReview({
     >
       {opt.imageUrl && (
         // eslint-disable-next-line @next/next/no-img-element
-        <img src={resolveAssetUrl(opt.imageUrl)} alt="Gambar opsi" className="max-w-full mb-1 max-h-40 w-auto rounded border object-contain" />
+        <ZoomableImage src={resolveAssetUrl(opt.imageUrl)} alt="Gambar opsi" className="max-w-full mb-1 max-h-40 w-auto rounded border object-contain" />
       )}
       <MathContent text={opt.content} />
       {isKey && <Badge className="ml-2">Kunci</Badge>}
@@ -129,7 +130,7 @@ export function LatsolResultView({
                   <MathContent text={q.stimulus} />
                   {q.stimulusImageUrl && (
                     // eslint-disable-next-line @next/next/no-img-element
-                    <img src={resolveAssetUrl(q.stimulusImageUrl)} alt="Gambar bacaan" className="max-w-full mt-2 max-h-64 w-auto rounded border object-contain" />
+                    <ZoomableImage src={resolveAssetUrl(q.stimulusImageUrl)} alt="Gambar bacaan" className="max-w-full mt-2 max-h-64 w-auto rounded border object-contain" />
                   )}
                 </div>
               )}
@@ -137,7 +138,7 @@ export function LatsolResultView({
                 <MathContent text={q.content} />
                 {q.imageUrl && (
                   // eslint-disable-next-line @next/next/no-img-element
-                  <img src={resolveAssetUrl(q.imageUrl)} alt="Gambar soal" className="max-w-full h-auto rounded-lg" />
+                  <ZoomableImage src={resolveAssetUrl(q.imageUrl)} alt="Gambar soal" className="max-w-full h-auto rounded-lg" />
                 )}
               </div>
 
@@ -161,7 +162,7 @@ export function LatsolResultView({
                         <div className="flex-1 min-w-0">
                           {opt.imageUrl && (
                             // eslint-disable-next-line @next/next/no-img-element
-                            <img src={resolveAssetUrl(opt.imageUrl)} alt="Gambar pernyataan" className="max-w-full mb-1 max-h-40 w-auto rounded border object-contain" />
+                            <ZoomableImage src={resolveAssetUrl(opt.imageUrl)} alt="Gambar pernyataan" className="max-w-full mb-1 max-h-40 w-auto rounded border object-contain" />
                           )}
                           <MathContent text={opt.content} />
                         </div>
@@ -207,7 +208,7 @@ export function LatsolResultView({
                   {q.explanation && <MathContent text={q.explanation} />}
                   {q.explanationImageUrl && (
                     // eslint-disable-next-line @next/next/no-img-element
-                    <img src={resolveAssetUrl(q.explanationImageUrl)} alt="Gambar pembahasan" className="max-w-full mt-2 max-h-80 w-auto rounded border object-contain" />
+                    <ZoomableImage src={resolveAssetUrl(q.explanationImageUrl)} alt="Gambar pembahasan" className="max-w-full mt-2 max-h-80 w-auto rounded border object-contain" />
                   )}
                 </div>
               )}

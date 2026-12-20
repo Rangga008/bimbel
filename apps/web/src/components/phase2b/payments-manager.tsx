@@ -44,6 +44,8 @@ import { Phase1aSelectField } from '@/components/phase1a/phase1a-form-dialog';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { PaymentsEmpty, PaymentsTable, VerifyDialog, err2b, usePaymentsList } from '@/components/phase2b/payment-shared';
 import { ListPager } from '@/components/shared/list-pager';
+import { FilterSheet } from '@/components/shared/filter-sheet';
+import { useSheetDraft } from '@/lib/use-sheet-draft';
 
 /** Fase 2b — Halaman "Pembayaran" (Admin Finance): list + input cash + verifikasi. */
 export function PaymentsManager({ canVerify }: { canVerify: boolean }) {
@@ -54,6 +56,11 @@ export function PaymentsManager({ canVerify }: { canVerify: boolean }) {
   const [channel, setChannel] = useState('');
   const [filterStudent, setFilterStudent] = useState('');
   const [filterGroup, setFilterGroup] = useState('');
+  // Draft komposisi filter di dalam sheet — diterapkan saat sheet ditutup.
+  const filterDraft = useSheetDraft(
+    { status, channel, filterStudent, filterGroup },
+    (v) => { setStatus(v.status); setChannel(v.channel); setFilterStudent(v.filterStudent); setFilterGroup(v.filterGroup); },
+  );
   const [search, setSearch] = useState('');
   const [openCash, setOpenCash] = useState(false);
   const [studentSearch, setStudentSearch] = useState('');
@@ -141,11 +148,23 @@ export function PaymentsManager({ canVerify }: { canVerify: boolean }) {
           value={search}
           onChange={(e) => setSearch(e.target.value)}
         />
-        <div className="w-full sm:w-40">
+        <FilterSheet
+          title="Filter Pembayaran"
+          activeCount={[status, channel, filterStudent, filterGroup].filter(Boolean).length}
+          chips={[
+            ...(status ? [{ label: `Status ${status}`, onRemove: () => setStatus('') }] : []),
+            ...(channel ? [{ label: `Channel ${channel}`, onRemove: () => setChannel('') }] : []),
+            ...(filterStudent ? [{ label: `Siswa: ${(filterStudentsQ.data ?? []).find((x) => x.id === filterStudent)?.user.name ?? 'terpilih'}`, onRemove: () => setFilterStudent('') }] : []),
+            ...(filterGroup ? [{ label: `Kelompok: ${(groupsQ.data ?? []).find((x) => x.id === filterGroup)?.name ?? 'terpilih'}`, onRemove: () => setFilterGroup('') }] : []),
+          ]}
+          onReset={() => { filterDraft.reset(); setStatus(''); setChannel(''); setFilterStudent(''); setFilterGroup(''); }}
+          onApply={filterDraft.apply}
+        >
           <ComboboxField
             id="pay-status-filter"
-            value={status}
-            onChange={setStatus}
+            label="Status"
+            value={filterDraft.values.status}
+            onChange={(v) => filterDraft.set('status', v)}
             options={[
               { value: 'PENDING', label: 'PENDING' },
               { value: 'VERIFIED', label: 'VERIFIED' },
@@ -153,12 +172,11 @@ export function PaymentsManager({ canVerify }: { canVerify: boolean }) {
             ]}
             placeholder="Semua status"
           />
-        </div>
-        <div className="w-full sm:w-40">
           <ComboboxField
             id="pay-channel-filter"
-            value={channel}
-            onChange={setChannel}
+            label="Channel"
+            value={filterDraft.values.channel}
+            onChange={(v) => filterDraft.set('channel', v)}
             options={[
               { value: 'CASH', label: 'CASH' },
               { value: 'MANUAL', label: 'MANUAL' },
@@ -166,25 +184,23 @@ export function PaymentsManager({ canVerify }: { canVerify: boolean }) {
             ]}
             placeholder="Semua channel"
           />
-        </div>
-        <div className="w-full sm:w-56">
           <ComboboxField
             id="pay-student-filter"
-            value={filterStudent}
-            onChange={setFilterStudent}
+            label="Siswa"
+            value={filterDraft.values.filterStudent}
+            onChange={(v) => filterDraft.set('filterStudent', v)}
             options={(filterStudentsQ.data ?? []).map((s) => ({ value: s.id, label: s.user.name }))}
             placeholder="Semua siswa"
           />
-        </div>
-        <div className="w-full sm:w-52">
           <ComboboxField
             id="pay-group-filter"
-            value={filterGroup}
-            onChange={setFilterGroup}
+            label="Kelompok"
+            value={filterDraft.values.filterGroup}
+            onChange={(v) => filterDraft.set('filterGroup', v)}
             options={(groupsQ.data ?? []).map((g) => ({ value: g.id, label: g.name }))}
             placeholder="Semua kelompok"
           />
-        </div>
+        </FilterSheet>
       </div>
       <PaymentsEmpty isLoading={listQ.isLoading} isError={listQ.isError} count={listQ.data?.length} />
       {(listQ.data?.length ?? 0) > 0 ? (

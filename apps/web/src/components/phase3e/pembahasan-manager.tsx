@@ -303,7 +303,7 @@ export function PembahasanManager() {
       {!selectedExam ? (
         <div className="space-y-4">
           <div>
-            <DrillBreadcrumb items={allExams} levels={levels} value={drill} onChange={setDrill} />
+            <DrillBreadcrumb items={allExams} levels={levels} categories={catsQ.data} value={drill} onChange={setDrill} />
             <h1 className="mt-1 text-2xl font-semibold tracking-tight">Pembahasan Ujian</h1>
           </div>
           <div className="grid gap-3">

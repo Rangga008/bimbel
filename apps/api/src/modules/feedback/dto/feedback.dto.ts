@@ -45,3 +45,56 @@ export const GROUP_REMINDER_TYPES = [
   'feedback',
 ] as const;
 export type GroupReminderType = (typeof GROUP_REMINDER_TYPES)[number];
+
+/** Ortu/siswa mengisi feedback untuk satu sesi pertemuan. */
+export class SubmitSessionFeedbackDto {
+  @IsUUID('4', { message: 'sessionId tidak valid.' })
+  sessionId: string;
+
+  @IsUUID('4', { message: 'studentId tidak valid.' })
+  studentId: string;
+
+  @IsString()
+  @IsNotEmpty({ message: 'Isi feedback tidak boleh kosong.' })
+  @MaxLength(2000)
+  content: string;
+}
+
+/**
+ * Filter penjelajahan feedback sesi (tutor/admin). Periode: `week` (tanggal
+ * apa pun dalam minggu itu) ATAU `month` (YYYY-MM) — salah satu; kosong =
+ * minggu berjalan. Filter lain menyempitkan hasil.
+ */
+export class BrowseSessionFeedbackQueryDto {
+  @IsOptional()
+  @IsString()
+  week?: string;
+
+  @IsOptional()
+  @IsString()
+  month?: string;
+
+  @IsOptional()
+  @IsUUID('4')
+  sessionId?: string;
+
+  @IsOptional()
+  @IsUUID('4')
+  groupId?: string;
+
+  @IsOptional()
+  @IsUUID('4')
+  levelId?: string;
+
+  @IsOptional()
+  @IsUUID('4')
+  subjectId?: string;
+
+  @IsOptional()
+  @IsUUID('4')
+  tutorId?: string;
+
+  @IsOptional()
+  @IsUUID('4')
+  studentId?: string;
+}

@@ -45,6 +45,8 @@ import { useAuthStore } from '@/stores/auth-store';
 import { categoryLabel } from '@/lib/content-taxonomy';
 import { useContentCategories } from '@/components/shared/content-drilldown';
 import { Phase1aSelectField } from '@/components/phase1a/phase1a-form-dialog';
+import { FilterSheet } from '@/components/shared/filter-sheet';
+import { useSheetDraft } from '@/lib/use-sheet-draft';
 
 function err(e: unknown, fb: string) {
   return e instanceof ApiError ? e.message : fb;
@@ -270,6 +272,11 @@ export function ExamProctoringPage({
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
   const [groupFilter, setGroupFilter] = useState('');
+  // Draft komposisi filter di dalam sheet — diterapkan saat sheet ditutup.
+  const filterDraft = useSheetDraft(
+    { groupFilter, statusFilter },
+    (v) => { setGroupFilter(v.groupFilter); setStatusFilter(v.statusFilter); },
+  );
   const [violOnly, setViolOnly] = useState(false);
 
   const unlockM = useMutation({
@@ -451,12 +458,25 @@ export function ExamProctoringPage({
       {(groups.length > 0 || ungrouped.length > 0) && (
         <Card>
           <CardContent className="flex flex-wrap items-end gap-3 pt-4">
-            <div className="w-full sm:w-48">
+            <FilterSheet
+              title="Filter Peserta"
+              activeCount={[groupFilter, statusFilter].filter(Boolean).length}
+              chips={[
+                ...(groupFilter
+                  ? [{ label: `Kelompok: ${groupFilter === '__ungrouped' ? 'Tanpa kelompok' : groups.find((x) => x.id === groupFilter)?.name ?? 'terpilih'}`, onRemove: () => setGroupFilter('') }]
+                  : []),
+                ...(statusFilter
+                  ? [{ label: { NONE: 'Belum Mulai', IN_PROGRESS: 'Mengerjakan', SUBMITTED: 'Terkumpul', LOCKED: 'Terkunci' }[statusFilter] ?? statusFilter, onRemove: () => setStatusFilter('') }]
+                  : []),
+              ]}
+              onReset={() => { filterDraft.reset(); setGroupFilter(''); setStatusFilter(''); }}
+              onApply={filterDraft.apply}
+            >
               <Phase1aSelectField
                 id="proc-group"
                 label="Kelompok"
-                value={groupFilter}
-                onChange={setGroupFilter}
+                value={filterDraft.values.groupFilter}
+                onChange={(v) => filterDraft.set('groupFilter', v)}
                 options={[
                   ...groups.map((g) => ({ value: g.id, label: g.name })),
                   ...(ungrouped.length > 0
@@ -465,13 +485,11 @@ export function ExamProctoringPage({
                 ]}
                 placeholder="Semua kelompok"
               />
-            </div>
-            <div className="w-full sm:w-44">
               <Phase1aSelectField
                 id="proc-status"
                 label="Status"
-                value={statusFilter}
-                onChange={setStatusFilter}
+                value={filterDraft.values.statusFilter}
+                onChange={(v) => filterDraft.set('statusFilter', v)}
                 options={[
                   { value: 'NONE', label: 'Belum Mulai' },
                   { value: 'IN_PROGRESS', label: 'Mengerjakan' },
@@ -480,7 +498,7 @@ export function ExamProctoringPage({
                 ]}
                 placeholder="Semua status"
               />
-            </div>
+            </FilterSheet>
             <div className="relative w-full sm:w-56">
               <Label htmlFor="proc-search" className="sr-only">
                 Cari peserta

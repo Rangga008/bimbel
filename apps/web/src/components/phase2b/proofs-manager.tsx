@@ -11,6 +11,8 @@ import { ComboboxField } from '@/components/shared/combobox-field';
 import { apiFetch } from '@/lib/api-client';
 import { useDebouncedValue } from '@/lib/use-debounced-value';
 import { PaymentsEmpty, PaymentsTable, VerifyDialog, usePaymentsList } from '@/components/phase2b/payment-shared';
+import { FilterSheet } from '@/components/shared/filter-sheet';
+import { useSheetDraft } from '@/lib/use-sheet-draft';
 
 /** Bulan ini, format input[type=month] → YYYY-MM. */
 function defaultMonth() {
@@ -50,58 +52,78 @@ function FilterSelects({
   set,
   o,
   memberIds,
+  removeChip,
+  onApply,
 }: {
   f: SharedFilters;
   set: (k: keyof SharedFilters, v: string) => void;
   o: Opts;
   /** ID anggota kelompok terpilih — bila ada, opsi siswa dibatasi. */
   memberIds: Set<string> | null;
+  /** Chip di luar sheet menulis state terapan langsung (bukan draft). */
+  removeChip?: (k: keyof SharedFilters) => void;
+  /** Diteruskan ke FilterSheet — draft diterapkan saat sheet ditutup. */
+  onApply?: () => void;
 }) {
   const groupOptions = f.levelId ? o.groups.filter((g) => g.level?.id === f.levelId) : o.groups;
   const studentOptions = memberIds ? o.students.filter((s) => memberIds.has(s.id)) : o.students;
   return (
-    <>
-      <div className="w-full sm:w-44">
-        <ComboboxField
-          id="proof-level-filter"
-          value={f.levelId}
-          onChange={(v) => set('levelId', v)}
-          options={o.levels.map((l) => ({ value: l.id, label: l.name }))}
-          placeholder="Semua jenjang"
-        />
-      </div>
-      <div className="w-full sm:w-52">
-        <ComboboxField
-          id="proof-group-filter"
-          value={f.groupId}
-          onChange={(v) => set('groupId', v)}
-          options={groupOptions.map((g) => ({ value: g.id, label: g.name }))}
-          placeholder="Semua kelompok"
-        />
-      </div>
-      <div className="w-full sm:w-56">
-        <ComboboxField
-          id="proof-student-filter"
-          value={f.studentId}
-          onChange={(v) => set('studentId', v)}
-          options={studentOptions.map((s) => ({ value: s.id, label: s.user.name }))}
-          placeholder={memberIds ? 'Semua anggota kelompok' : 'Semua siswa'}
-        />
-      </div>
-      <div className="w-full sm:w-40">
-        <ComboboxField
-          id="proof-channel-filter"
-          value={f.channel}
-          onChange={(v) => set('channel', v)}
-          options={[
-            { value: 'MANUAL', label: 'MANUAL' },
-            { value: 'GATEWAY', label: 'GATEWAY' },
-            { value: 'CASH', label: 'CASH' },
-          ]}
-          placeholder="Semua channel"
-        />
-      </div>
-    </>
+    <FilterSheet
+      title="Filter Pembayaran"
+      activeCount={[f.levelId, f.groupId, f.studentId, f.channel].filter(Boolean).length}
+      chips={[
+        ...(f.levelId ? [{ label: `Jenjang: ${o.levels.find((x) => x.id === f.levelId)?.name ?? 'terpilih'}`, onRemove: () => (removeChip ? removeChip('levelId') : set('levelId', '')) }] : []),
+        ...(f.groupId ? [{ label: `Kelompok: ${o.groups.find((x) => x.id === f.groupId)?.name ?? 'terpilih'}`, onRemove: () => (removeChip ? removeChip('groupId') : set('groupId', '')) }] : []),
+        ...(f.studentId ? [{ label: `Siswa: ${o.students.find((x) => x.id === f.studentId)?.user.name ?? 'terpilih'}`, onRemove: () => (removeChip ? removeChip('studentId') : set('studentId', '')) }] : []),
+        ...(f.channel ? [{ label: `Channel ${f.channel}`, onRemove: () => (removeChip ? removeChip('channel') : set('channel', '')) }] : []),
+      ]}
+      onReset={() => {
+        // Reset berlaku langsung (di luar sheet) — menulis state terapan.
+        if (removeChip) {
+          removeChip('levelId'); removeChip('groupId'); removeChip('studentId'); removeChip('channel');
+        } else {
+          set('levelId', ''); set('groupId', ''); set('studentId', ''); set('channel', '');
+        }
+      }}
+      onApply={onApply}
+    >
+      <ComboboxField
+        id="proof-level-filter"
+        label="Jenjang"
+        value={f.levelId}
+        onChange={(v) => set('levelId', v)}
+        options={o.levels.map((l) => ({ value: l.id, label: l.name }))}
+        placeholder="Semua jenjang"
+      />
+      <ComboboxField
+        id="proof-group-filter"
+        label="Kelompok"
+        value={f.groupId}
+        onChange={(v) => set('groupId', v)}
+        options={groupOptions.map((g) => ({ value: g.id, label: g.name }))}
+        placeholder="Semua kelompok"
+      />
+      <ComboboxField
+        id="proof-student-filter"
+        label="Siswa"
+        value={f.studentId}
+        onChange={(v) => set('studentId', v)}
+        options={studentOptions.map((s) => ({ value: s.id, label: s.user.name }))}
+        placeholder={memberIds ? 'Semua anggota kelompok' : 'Semua siswa'}
+      />
+      <ComboboxField
+        id="proof-channel-filter"
+        label="Channel"
+        value={f.channel}
+        onChange={(v) => set('channel', v)}
+        options={[
+          { value: 'MANUAL', label: 'MANUAL' },
+          { value: 'GATEWAY', label: 'GATEWAY' },
+          { value: 'CASH', label: 'CASH' },
+        ]}
+        placeholder="Semua channel"
+      />
+    </FilterSheet>
   );
 }
 
@@ -112,12 +134,21 @@ function ProofsHistory({
   setFilter,
   memberIds,
   onBack,
+  draftFilters,
+  setDraft,
+  removeChip,
+  onApply,
 }: {
   o: Opts;
   filters: SharedFilters;
   setFilter: (k: keyof SharedFilters, v: string) => void;
   memberIds: Set<string> | null;
   onBack: () => void;
+  /** Nilai draft untuk kontrol di dalam sheet — query tetap memakai `filters` terapan. */
+  draftFilters: SharedFilters;
+  setDraft: (k: keyof SharedFilters, v: string) => void;
+  removeChip: (k: keyof SharedFilters) => void;
+  onApply: () => void;
 }) {
   const [histMonth, setHistMonth] = useState(defaultMonth);
   const [histStatus, setHistStatus] = useState('');
@@ -179,7 +210,7 @@ function ProofsHistory({
             placeholder="Semua status"
           />
         </div>
-        <FilterSelects f={filters} set={(k, v) => { setFilter(k, v); setPage(0); }} o={o} memberIds={memberIds} />
+        <FilterSelects f={draftFilters} set={(k, v) => setDraft(k, v)} removeChip={(k) => { removeChip(k); setPage(0); }} onApply={() => { onApply(); setPage(0); }} o={o} memberIds={memberIds} />
       </div>
 
       {histQ.isLoading ? <Skeleton className="h-32 w-full" /> : null}
@@ -228,13 +259,20 @@ export function ProofsManager({ canVerify = true }: { canVerify?: boolean }) {
     queryFn: () => apiFetch<{ id: string; name: string }[]>('/levels'),
   });
   // Detail kelompok dipakai untuk membatasi opsi siswa ke anggota kelompok.
+  // Draft komposisi filter di dalam sheet — diterapkan saat sheet ditutup.
+  const filterDraft = useSheetDraft(
+    { channel, studentId, groupId, levelId },
+    (v) => { setChannel(v.channel); setStudentId(v.studentId); setGroupId(v.groupId); setLevelId(v.levelId); },
+  );
+
+  const draftGroupId = filterDraft.values.groupId;
   const groupDetailQ = useQuery({
-    queryKey: ['group-detail', groupId],
+    queryKey: ['group-detail', draftGroupId],
     queryFn: () =>
-      apiFetch<{ members: { student: { id: string; user: { name: string } } }[] }>(`/groups/${groupId}`),
-    enabled: !!groupId,
+      apiFetch<{ members: { student: { id: string; user: { name: string } } }[] }>(`/groups/${draftGroupId}`),
+    enabled: !!draftGroupId,
   });
-  const memberIds = groupId
+  const memberIds = draftGroupId
     ? new Set((groupDetailQ.data?.members ?? []).map((m) => m.student.id))
     : null;
 
@@ -260,6 +298,31 @@ export function ProofsManager({ canVerify = true }: { canVerify?: boolean }) {
       setStudentId('');
     }
   };
+  // Setter draft — cascade yang sama seperti setFilter, tetapi menulis draft
+  // dan membaca nilai draft terkini (bukan state terapan).
+  const setDraftFilter = (k: keyof SharedFilters, v: string) => {
+    if (k === 'channel' || k === 'studentId') {
+      filterDraft.set(k, v);
+      return;
+    }
+    if (k === 'levelId') {
+      const curGroup = (groupsQ.data ?? []).find((x) => x.id === filterDraft.values.groupId);
+      if (v && filterDraft.values.groupId && curGroup && curGroup.level?.id !== v) {
+        filterDraft.setMany({ levelId: v, groupId: '' });
+      } else {
+        filterDraft.set('levelId', v);
+      }
+      return;
+    }
+    // groupId — jenjang ikut sinkron + siswa direset, seperti setFilter.
+    const g = (groupsQ.data ?? []).find((x) => x.id === v);
+    filterDraft.setMany({
+      groupId: v,
+      levelId: v && g?.level?.id ? g.level.id : filterDraft.values.levelId,
+      studentId: '',
+    });
+  };
+
   const opts: Opts = {
     students: studentsQ.data ?? [],
     groups: groupsQ.data ?? [],
@@ -275,6 +338,10 @@ export function ProofsManager({ canVerify = true }: { canVerify?: boolean }) {
         setFilter={setFilter}
         memberIds={memberIds}
         onBack={() => setView('queue')}
+        draftFilters={filterDraft.values}
+        setDraft={setDraftFilter}
+        removeChip={(k) => setFilter(k, '')}
+        onApply={filterDraft.apply}
       />
     );
   }
@@ -291,7 +358,7 @@ export function ProofsManager({ canVerify = true }: { canVerify?: boolean }) {
         </Button>
       </div>
 
-      <div className="flex flex-wrap gap-2"><FilterSelects f={filters} set={setFilter} o={opts} memberIds={memberIds} /></div>
+      <div className="flex flex-wrap gap-2"><FilterSelects f={filterDraft.values} set={setDraftFilter} removeChip={(k) => setFilter(k, '')} onApply={filterDraft.apply} o={opts} memberIds={memberIds} /></div>
 
       <h2 className="text-lg font-medium">Menunggu verifikasi ({queueQ.data?.length ?? '…'})</h2>
       <PaymentsEmpty isLoading={queueQ.isLoading} isError={queueQ.isError} count={queueQ.data?.length} />

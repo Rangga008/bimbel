@@ -2,6 +2,7 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
+import { Pencil, Trash2 } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -209,7 +210,9 @@ export function BudgetManager({ canManage }: { canManage: boolean }) {
                         <span className="inline-flex items-center gap-1">
                           <Button
                             variant="ghost"
-                            size="sm"
+                            size="icon-sm"
+                            aria-label="Edit anggaran"
+                            title="Edit anggaran"
                             onClick={() => {
                               setEditing(b);
                               setForm({
@@ -221,16 +224,17 @@ export function BudgetManager({ canManage }: { canManage: boolean }) {
                               setOpen(true);
                             }}
                           >
-                            Edit
+                            <Pencil className="size-4 text-primary" />
                           </Button>
                           <Button
                             variant="ghost"
-                            size="sm"
-                            className="text-destructive"
+                            size="icon-sm"
+                            aria-label="Hapus anggaran"
+                            title="Hapus anggaran"
                             disabled={deleteM.isPending}
                             onClick={() => setToDelete(b)}
                           >
-                            Hapus
+                            <Trash2 className="size-4 text-destructive" />
                           </Button>
                         </span>
                       ) : null}

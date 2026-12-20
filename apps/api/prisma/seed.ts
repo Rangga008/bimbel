@@ -637,6 +637,8 @@ async function main() {
     { code: 'TKA', name: 'Tes Kemampuan Akademik (TKA)', sortOrder: 32 },
     { code: 'UTBK', name: 'UTBK / SNBT', sortOrder: 34 },
     { code: 'TKD', name: 'Tes Kemampuan Dasar', sortOrder: 38 },
+    { code: 'PRE_TEST', name: 'Pre-Test (Awal Program)', sortOrder: 5 },
+    { code: 'POST_TEST', name: 'Post-Test (Akhir Program)', sortOrder: 6 },
     { code: 'UAS', name: 'UAS', sortOrder: 40 },
     { code: 'BAB', name: 'Ujian Bab / Materi', sortOrder: 50 },
   ];

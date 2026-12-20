@@ -14,8 +14,10 @@ import { Label } from '@/components/ui/label';
 import { Skeleton } from '@/components/ui/skeleton';
 import { score100 } from '@/lib/score';
 import { apiFetch, ApiError, resolveAssetUrl } from '@/lib/api-client';
+import { useAuthStore } from '@/stores/auth-store';
 import { ConfirmDialog } from '@/components/shared/confirm-dialog';
 import { MathContent } from '@/components/shared/math-content';
+import { ZoomableImage } from '@/components/shared/zoomable-image';
 import { QuestionNumberMap, NumberMapLegend } from '@/components/shared/question-number-map';
 import type { NumberMapState } from '@/components/shared/question-number-map';
 import {
@@ -61,6 +63,34 @@ const legacyIndexKey = (attemptId: string) => `exam-attempt-${attemptId}-idx`;
  * kalau siswa keluar fullscreen / pindah tab / kehilangan fokus, dan
  * laporkan ke server — server mengunci attempt saat itu juga.
  */
+const API_BASE = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:3000/api';
+
+/**
+ * Kirim laporan pelanggaran dengan keepalive — BUG IPHONE: fetch biasa
+ * dibunuh iOS Safari begitu halaman masuk background (tepat setelah
+ * visibilitychange), jadi pelanggaran terdeteksi tapi laporannya tidak
+ * pernah sampai ke server — siswa tampak "bisa keluar tanpa blokir".
+ * keepalive menjamin request tetap terkirim walau halaman ditangguhkan.
+ */
+async function sendViolationKeepalive(attemptId: string, violationType: ProctoringViolationType) {
+  const token = useAuthStore.getState().accessToken;
+  const res = await fetch(`${API_BASE}/exam-attempts/${attemptId}/violation`, {
+    method: 'POST',
+    keepalive: true,
+    headers: {
+      'Content-Type': 'application/json',
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    },
+    body: JSON.stringify({ violationType }),
+  });
+  if (!res.ok) {
+    const e = new Error('violation report failed') as Error & { status?: number };
+    e.status = res.status;
+    throw e;
+  }
+  return (await res.json()) as ReportViolationResult;
+}
+
 function useExamProctoring(params: {
   attemptId: string | null;
   active: boolean;
@@ -70,34 +100,100 @@ function useExamProctoring(params: {
   const [isFullscreen, setIsFullscreen] = useState(false);
   const cooldownUntilRef = useRef(0);
 
+  // Penanda pelanggaran yang belum pasti terkirim — disimpan di localStorage
+  // (bukan sessionStorage) supaya bertahan walau siswa menutup total browser/
+  // force-quit Safari di iPhone. Dilaporkan ulang saat siswa kembali; server
+  // men-dedup pelanggaran sejenis dalam jendela 60 detik sehingga tidak
+  // terhitung ganda bila laporan pertama ternyata sudah sampai.
+  const pendingKey = attemptId ? `exam-viol-pending-${attemptId}` : null;
+  const markPending = useCallback(
+    (type: ProctoringViolationType) => {
+      if (!pendingKey) return;
+      try {
+        localStorage.setItem(pendingKey, type);
+      } catch {
+        /* storage penuh/ditolak — laporan langsung tetap dicoba */
+      }
+    },
+    [pendingKey],
+  );
+  const clearPending = useCallback(() => {
+    if (!pendingKey) return;
+    try {
+      localStorage.removeItem(pendingKey);
+    } catch {
+      /* abaikan */
+    }
+  }, [pendingKey]);
+
   const reportViolation = useCallback(
-    async (violationType: ProctoringViolationType) => {
+    async (violationType: ProctoringViolationType, opts?: { viaBeacon?: boolean }) => {
       if (!attemptId || !active) return;
       const now = Date.now();
       // Cegah spam laporan ganda (blur + visibilitychange sering terjadi bersamaan).
-      if (now < cooldownUntilRef.current) return;
+      if (!opts?.viaBeacon && now < cooldownUntilRef.current) return;
       cooldownUntilRef.current = now + 2500;
       try {
-        const result = await apiFetch<ReportViolationResult>(
-          `/exam-attempts/${attemptId}/violation`,
-          { method: 'POST', body: { violationType } },
-        );
+        const result = await sendViolationKeepalive(attemptId, violationType);
+        clearPending();
         onViolation(result, violationType);
       } catch {
-        // Best-effort: kegagalan lapor tidak boleh mengganggu siswa mengerjakan soal.
+        // Best-effort: penanda pending tetap ada — dicoba ulang saat siswa kembali.
       }
     },
-    [attemptId, active, onViolation],
+    [attemptId, active, onViolation, clearPending],
   );
+
+  const flushPending = useCallback(() => {
+    if (!attemptId || !active || !pendingKey) return;
+    let pending: string | null = null;
+    try {
+      pending = localStorage.getItem(pendingKey);
+    } catch {
+      return;
+    }
+    if (!pending) return;
+    // Kirim ulang tanpa cooldown — pelanggaran ini mungkin belum pernah sampai.
+    void (async () => {
+      try {
+        const result = await sendViolationKeepalive(
+          attemptId,
+          pending as ProctoringViolationType,
+        );
+        clearPending();
+        onViolation(result, pending as ProctoringViolationType);
+      } catch (e) {
+        // 4xx = server sudah menolak (attempt terkunci/selesai) — artinya
+        // pelanggaran pertama SUDAH tercatat; pending tidak perlu diulang.
+        const status = (e as { status?: number })?.status;
+        if (status && status >= 400 && status < 500) clearPending();
+      }
+    })();
+  }, [attemptId, active, pendingKey, clearPending, onViolation]);
 
   useEffect(() => {
     if (!active) return;
     setIsFullscreen(!!document.fullscreenElement);
 
     const handleVisibility = () => {
-      if (document.hidden) reportViolation(ProctoringViolationType.VISIBILITY_CHANGE);
+      if (document.hidden) {
+        markPending(ProctoringViolationType.VISIBILITY_CHANGE);
+        reportViolation(ProctoringViolationType.VISIBILITY_CHANGE);
+      } else {
+        // Kembali ke ujian — bila ada laporan yang belum pasti terkirim
+        // (iOS membunuh fetch saat background), kirim ulang sekarang saat
+        // jaringan pasti hidup. Server men-dedup dalam jendela 60 detik.
+        flushPending();
+      }
     };
     const handleBlur = () => reportViolation(ProctoringViolationType.BLUR);
+    // pagehide jauh lebih andal di iOS Safari daripada blur/visibilitychange
+    // untuk menangkap siswa pindah aplikasi / menutup tab.
+    const handlePageHide = () => {
+      markPending(ProctoringViolationType.VISIBILITY_CHANGE);
+      reportViolation(ProctoringViolationType.VISIBILITY_CHANGE, { viaBeacon: true });
+    };
+    const handlePageShow = () => flushPending();
     const handleFullscreenChange = () => {
       const fs = !!document.fullscreenElement;
       setIsFullscreen(fs);
@@ -106,13 +202,17 @@ function useExamProctoring(params: {
 
     document.addEventListener('visibilitychange', handleVisibility);
     window.addEventListener('blur', handleBlur);
+    window.addEventListener('pagehide', handlePageHide);
+    window.addEventListener('pageshow', handlePageShow);
     document.addEventListener('fullscreenchange', handleFullscreenChange);
     return () => {
       document.removeEventListener('visibilitychange', handleVisibility);
       window.removeEventListener('blur', handleBlur);
+      window.removeEventListener('pagehide', handlePageHide);
+      window.removeEventListener('pageshow', handlePageShow);
       document.removeEventListener('fullscreenchange', handleFullscreenChange);
     };
-  }, [active, reportViolation]);
+  }, [active, reportViolation, markPending, flushPending]);
 
   // Tahan layar agar tidak tidur/mat selama attempt aktif — screen-off
   // memicu visibilitychange yang terhitung pelanggaran. Best-effort:
@@ -652,8 +752,7 @@ export function ExamTaker({ attemptId }: ExamTakerProps) {
               <p className="text-[11px] font-semibold uppercase text-muted-foreground">Bacaan</p>
               {item.question.stimulus && <MathContent text={item.question.stimulus} />}
               {item.question.stimulusImageUrl && (
-                // eslint-disable-next-line @next/next/no-img-element
-                <img
+                <ZoomableImage
                   src={resolveAssetUrl(item.question.stimulusImageUrl)}
                   alt="Gambar bacaan"
                   className="max-w-full max-h-64 w-auto rounded border object-contain"
@@ -663,7 +762,7 @@ export function ExamTaker({ attemptId }: ExamTakerProps) {
           )}
           <MathContent text={item.question.content} />
           {item.question.imageUrl && (
-            <img
+            <ZoomableImage
               src={resolveAssetUrl(item.question.imageUrl)}
               alt="Gambar soal"
               className="max-w-full h-auto rounded-lg"
@@ -689,7 +788,7 @@ export function ExamTaker({ attemptId }: ExamTakerProps) {
                 <Label htmlFor={`opt-${option.id}`} className="flex-1 cursor-pointer font-normal">
                   <span className="flex flex-col gap-1">
                     {option.imageUrl && (
-                      <img src={resolveAssetUrl(option.imageUrl)} alt="Gambar opsi" className="max-w-full max-h-40 w-auto rounded border object-contain" />
+                      <ZoomableImage src={resolveAssetUrl(option.imageUrl)} alt="Gambar opsi" className="max-w-full max-h-40 w-auto rounded border object-contain" />
                     )}
                     <MathContent text={option.content} />
                   </span>
@@ -739,7 +838,7 @@ export function ExamTaker({ attemptId }: ExamTakerProps) {
                   </span>
                   <div className="flex-1 min-w-0">
                     {option.imageUrl && (
-                      <img src={resolveAssetUrl(option.imageUrl)} alt="Gambar pernyataan" className="max-w-full mb-1 max-h-40 w-auto rounded border object-contain" />
+                      <ZoomableImage src={resolveAssetUrl(option.imageUrl)} alt="Gambar pernyataan" className="max-w-full mb-1 max-h-40 w-auto rounded border object-contain" />
                     )}
                     <MathContent text={option.content} />
                   </div>
@@ -793,7 +892,7 @@ export function ExamTaker({ attemptId }: ExamTakerProps) {
                 <Label htmlFor={`opt-${option.id}`} className="flex-1 cursor-pointer font-normal">
                   <span className="flex flex-col gap-1">
                     {option.imageUrl && (
-                      <img src={resolveAssetUrl(option.imageUrl)} alt="Gambar opsi" className="max-w-full max-h-40 w-auto rounded border object-contain" />
+                      <ZoomableImage src={resolveAssetUrl(option.imageUrl)} alt="Gambar opsi" className="max-w-full max-h-40 w-auto rounded border object-contain" />
                     )}
                     <MathContent text={option.content} />
                   </span>
@@ -1317,8 +1416,7 @@ export function ExamTaker({ attemptId }: ExamTakerProps) {
                         <p className="text-[11px] font-semibold uppercase text-muted-foreground">Bacaan</p>
                         {question.stimulus && <MathContent text={question.stimulus} />}
                         {question.stimulusImageUrl && (
-                          // eslint-disable-next-line @next/next/no-img-element
-                          <img
+                                                    <ZoomableImage
                             src={resolveAssetUrl(question.stimulusImageUrl)}
                             alt="Gambar bacaan"
                             className="max-w-full max-h-64 w-auto rounded border object-contain"
@@ -1328,8 +1426,7 @@ export function ExamTaker({ attemptId }: ExamTakerProps) {
                     )}
                     <MathContent text={question.content} />
                     {question.imageUrl && (
-                      // eslint-disable-next-line @next/next/no-img-element
-                      <img
+                                            <ZoomableImage
                         src={resolveAssetUrl(question.imageUrl)}
                         alt="Gambar soal"
                         className="max-w-full h-auto rounded-lg"
@@ -1359,7 +1456,7 @@ export function ExamTaker({ attemptId }: ExamTakerProps) {
                             <span className="text-muted-foreground">{oi + 1}.</span>
                             <div className="flex-1 min-w-0">
                               {opt.imageUrl && (
-                                <img src={resolveAssetUrl(opt.imageUrl)} alt="Gambar pernyataan" className="max-w-full mb-1 max-h-40 w-auto rounded border object-contain" />
+                                <ZoomableImage src={resolveAssetUrl(opt.imageUrl)} alt="Gambar pernyataan" className="max-w-full mb-1 max-h-40 w-auto rounded border object-contain" />
                               )}
                               <MathContent text={opt.content} />
                             </div>
@@ -1389,7 +1486,7 @@ export function ExamTaker({ attemptId }: ExamTakerProps) {
                             }`}
                           >
                             {opt.imageUrl && (
-                              <img src={resolveAssetUrl(opt.imageUrl)} alt="Gambar opsi" className="max-w-full mb-1 max-h-40 w-auto rounded border object-contain" />
+                              <ZoomableImage src={resolveAssetUrl(opt.imageUrl)} alt="Gambar opsi" className="max-w-full mb-1 max-h-40 w-auto rounded border object-contain" />
                             )}
                             <MathContent text={opt.content} />
                             {opt.isCorrect && <Badge className="ml-2">Kunci</Badge>}
@@ -1417,8 +1514,7 @@ export function ExamTaker({ attemptId }: ExamTakerProps) {
                       <p className="text-muted-foreground mb-1">Pembahasan:</p>
                       {question.explanation && <MathContent text={question.explanation} />}
                       {question.explanationImageUrl && (
-                        // eslint-disable-next-line @next/next/no-img-element
-                        <img
+                                                <ZoomableImage
                           src={resolveAssetUrl(question.explanationImageUrl)}
                           alt="Gambar pembahasan"
                           className="mt-2 max-w-full max-h-72 w-auto rounded-md border object-contain"

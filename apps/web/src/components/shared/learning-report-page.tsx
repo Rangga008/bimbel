@@ -1,8 +1,8 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { FileText, Printer } from "lucide-react";
+import { FileText, Printer, Search, X } from "lucide-react";
 import { toast } from "sonner";
 import { apiFetch, apiFetchBlob, ApiError } from "@/lib/api-client";
 import { ComboboxField } from "@/components/shared/combobox-field";
@@ -34,6 +34,9 @@ interface ReportExam {
 	id: string;
 	title: string;
 	category: string | null;
+	// Label tipe di-resolve server — mencakup kategori nonaktif yang tidak
+	// dikembalikan endpoint /content-categories biasa.
+	categoryLabel?: string;
 	scheduledStartAt: string;
 }
 
@@ -72,8 +75,8 @@ function fmtDateShort(iso: string) {
 
 /**
  * Halaman "Laporan Hasil Belajar" — dokumen resmi bergaya kop bimbel:
- * matriks nilai per mapel dari satu/beberapa ujian terpilih (checkbox),
- * tabel Tes Kemampuan Dasar opsional + grafik + tanda tangan.
+ * matriks nilai per mapel dari ujian yang dicentang (bebas lintas tipe),
+ * plus tabel perbandingan dari 2 ujian yang dipilih sendiri (opsional).
  * audience:
  *  - "self"   : siswa — laporan diri sendiri.
  *  - "parent" : ortu — pilih anak dulu.
@@ -87,10 +90,23 @@ export function LearningReportPage({
 }) {
 	const [groupId, setGroupId] = useState("");
 	const [studentId, setStudentId] = useState("");
-	const [category, setCategory] = useState("");
-	const [basic, setBasic] = useState("");
-	// null = semua ujian kategori tsb disertakan (default).
-	const [excluded, setExcluded] = useState<Set<string>>(new Set());
+	// Ujian yang disertakan — bawaan KOSONG: pengguna memfilter tipe dulu lalu
+	// mencentang ujiannya, alih-alih membuang satu per satu dari daftar penuh.
+	const [included, setIncluded] = useState<Set<string>>(new Set());
+	const [examSearch, setExamSearch] = useState("");
+	// Filter tampilan daftar per tipe — tidak memengaruhi ujian yang sudah
+	// terpilih, hanya menyaring baris checkbox yang terlihat.
+	const [typeFilter, setTypeFilter] = useState("ALL");
+	// Pasangan pembanding bebas — 2 ujian apa pun (TO SNBT Maret vs Mei, dsb).
+	const [compareA, setCompareA] = useState("");
+	const [compareB, setCompareB] = useState("");
+	// Ganti siswa = ganti daftar ujian — pilihan & pembanding siswa sebelumnya
+	// tidak berlaku lagi.
+	useEffect(() => {
+		setIncluded(new Set());
+		setCompareA("");
+		setCompareB("");
+	}, [studentId]);
 	const [busy, setBusy] = useState(false);
 	const [reportHtml, setReportHtml] = useState<string | null>(null);
 	const iframeRef = useRef<HTMLIFrameElement | null>(null);
@@ -99,7 +115,10 @@ export function LearningReportPage({
 		queryKey: ["content-categories"],
 		queryFn: () => apiFetch<ContentCategoryItem[]>("/content-categories"),
 	});
-	const cats = (catsQ.data ?? []).filter((c) => c.isActive !== false);
+	// Nama kategori dibaca dari SEMUA kategori termasuk nonaktif — ujian lama
+	// masih membawa kode kategori yang sudah di-nonaktifkan (mis. AI-MASUK-PTN),
+	// dan badge-nya tetap harus tampil sebagai nama, bukan kode mentah.
+	const cats = catsQ.data ?? [];
 
 	// Kelompok — kaskade pemilih siswa. /groups sudah auto-scope untuk tutor
 	// (hanya kelompok yang dia ampu), jadi satu endpoint cukup untuk semua.
@@ -124,7 +143,7 @@ export function LearningReportPage({
 	});
 	const students = studentsQ.data ?? [];
 
-	// Rekap seluruh ujian — tampil otomatis begitu siswa dipilih.
+	// Rekap seluruh ujian — tabel referensi di bagian bawah halaman.
 	const recapQ = useQuery({
 		queryKey: ["exam-recap", audience, studentId],
 		queryFn: () =>
@@ -139,7 +158,7 @@ export function LearningReportPage({
 	});
 	const recap = recapQ.data ?? null;
 
-	// Ujian yang pernah dikerjakan — untuk checkbox "ujian yang disertakan".
+	// Ujian yang pernah dikerjakan — untuk pemilih "ujian yang disertakan".
 	const examsQ = useQuery({
 		queryKey: ["learning-report-exams", audience, studentId],
 		queryFn: () =>
@@ -153,10 +172,73 @@ export function LearningReportPage({
 		enabled: audience === "self" || !!studentId,
 	});
 	const exams = examsQ.data ?? [];
-	const catExams = exams.filter((e) => e.category === category);
-	const includedIds = catExams
-		.filter((e) => !excluded.has(e.id))
+	// Label tipe untuk badge/grup — dari definisi kategori konten.
+	const catName = (code: string | null) =>
+		code ? (cats.find((c) => c.code === code)?.name ?? code) : "Tanpa Tipe";
+	// Label tampilan satu grup — label server menang (mencakup kategori
+	// nonaktif), jatuh ke lookup kategori aktif lalu kode mentah.
+	const groupName = (cat: string, list: ReportExam[]) =>
+		cat ? (list[0]?.categoryLabel ?? catName(cat)) : "Tanpa Tipe";
+	// Grup per tipe (urut tanggal dalam grup) — pola rapor: centang bebas lintas tipe.
+	const examGroups = (() => {
+		const map = new Map<string, ReportExam[]>();
+		for (const e of [...exams].sort((a, b) => a.scheduledStartAt.localeCompare(b.scheduledStartAt))) {
+			const key = e.category ?? "";
+			if (!map.has(key)) map.set(key, []);
+			map.get(key)!.push(e);
+		}
+		return [...map.entries()];
+	})();
+	// Grup yang tampil di daftar — disaring chip filter tipe bila aktif.
+	const visibleGroups = typeFilter === "ALL"
+		? examGroups
+		: examGroups.filter(([cat]) => cat === typeFilter);
+	const includedIds = exams
+		.filter((e) => included.has(e.id))
 		.map((e) => e.id);
+	const includedExams = exams.filter((e) => included.has(e.id));
+	// Pencarian memfilter baris checkbox — chip & hitungan tetap utuh.
+	const searchLc = examSearch.trim().toLowerCase();
+	const matchSearch = (e: ReportExam) =>
+		!searchLc || e.title.toLowerCase().includes(searchLc);
+
+	const toggleExam = (id: string, checked: boolean) => {
+		const next = new Set(included);
+		if (checked) next.add(id);
+		else next.delete(id);
+		setIncluded(next);
+	};
+	const setGroupChecked = (list: ReportExam[], checked: boolean) => {
+		const next = new Set(included);
+		for (const e of list) {
+			if (checked) next.add(e.id);
+			else next.delete(e.id);
+		}
+		setIncluded(next);
+	};
+	const setAllChecked = (checked: boolean) =>
+		setIncluded(checked ? new Set(exams.map((e) => e.id)) : new Set());
+	// Memilih ujian pembanding otomatis mencentangnya di daftar atas — pengguna
+	// menganggap keduanya satu pilihan, dan laporan tanpa ujian tercentang tidak
+	// bisa ditampilkan. Sebaliknya tidak pernah auto-lepas: ujian bisa jadi
+	// sudah dicentang manual sebelum dipilih sebagai pembanding.
+	const pickCompare = (setter: (v: string) => void) => (v: string) => {
+		setter(v);
+		if (v) {
+			const next = new Set(included);
+			next.add(v);
+			setIncluded(next);
+		}
+	};
+
+	// Opsi pembanding — semua ujian siswa, label dengan tanggal agar mudah
+	// membedakan tryout bertajuk mirip beda waktu.
+	const compareOptions = [...exams]
+		.sort((a, b) => a.scheduledStartAt.localeCompare(b.scheduledStartAt))
+		.map((e) => ({
+			value: e.id,
+			label: `${e.title} — ${fmtDateShort(e.scheduledStartAt)}`,
+		}));
 
 	const endpoint =
 		audience === "self"
@@ -172,19 +254,28 @@ export function LearningReportPage({
 			);
 			return;
 		}
-		if (!category) {
-			toast.error("Pilih tipe ujian utama dulu (mis. TKA / Try Out).");
+		if (examsQ.isSuccess && includedIds.length === 0) {
+			toast.error(
+				exams.length === 0
+					? "Belum ada ujian yang selesai dikerjakan."
+					: "Centang minimal satu ujian yang disertakan.",
+			);
 			return;
 		}
-		if (examsQ.isSuccess && catExams.length > 0 && includedIds.length === 0) {
-			toast.error("Centang minimal satu ujian yang disertakan.");
+		if ((compareA && !compareB) || (!compareA && compareB)) {
+			toast.error("Lengkapi kedua ujian pembanding, atau kosongkan keduanya.");
 			return;
 		}
-		const params = new URLSearchParams({ category });
-		if (basic && basic !== category) params.set("basic", basic);
-		// Kirim subset id kalau ada yang di-uncheck; kosong = semua.
-		if (includedIds.length > 0 && includedIds.length < catExams.length) {
-			params.set("exams", includedIds.join(","));
+		if (compareA && compareA === compareB) {
+			toast.error("Ujian pembanding awal dan akhir harus berbeda.");
+			return;
+		}
+		const params = new URLSearchParams();
+		// Seleksi rapor selalu eksplisit — lintas tipe tanpa filter kategori.
+		params.set("exams", includedIds.join(","));
+		if (compareA && compareB) {
+			params.set("compareA", compareA);
+			params.set("compareB", compareB);
 		}
 		setBusy(true);
 		try {
@@ -218,6 +309,8 @@ export function LearningReportPage({
 		}
 	}
 
+	const studentPicked = audience === "self" || !!studentId;
+
 	return (
 		<Card>
 			<CardHeader>
@@ -226,10 +319,10 @@ export function LearningReportPage({
 					Laporan Hasil Belajar
 				</CardTitle>
 				<CardDescription>
-					Laporan resmi dengan kop bimbel — pilih tipe ujian lalu centang
-					tes/ujian yang disertakan (bisa beberapa), nilai per mapel dijumlah
-					dalam satu matriks + tabel Tes Kemampuan Dasar, grafik, dan tanda
-					tangan. Laporan ditampilkan langsung di bawah.
+					Laporan resmi dengan kop bimbel ala rapor — centang ujian mana saja
+					yang disertakan (bebas lintas tipe), nilai per mapel digabung dalam
+					satu matriks. Opsional: pilih 2 ujian untuk dibandingkan (mis. try
+					out awal vs akhir). Laporan ditampilkan langsung di bawah.
 				</CardDescription>
 			</CardHeader>
 			<CardContent className="flex flex-col gap-4">
@@ -244,7 +337,6 @@ export function LearningReportPage({
 									setGroupId(v);
 									// Siswa terpilih belum tentu anggota kelompok baru — reset.
 									setStudentId("");
-									setExcluded(new Set());
 								}}
 								options={groups.map((g) => ({ value: g.id, label: g.name }))}
 								placeholder={groupsQ.isLoading ? "Memuat…" : "— Semua kelompok —"}
@@ -262,7 +354,6 @@ export function LearningReportPage({
 								value={studentId}
 								onChange={(v) => {
 									setStudentId(v);
-									setExcluded(new Set());
 								}}
 								options={students.map((s) => ({ value: s.id, label: s.user?.name ?? s.name ?? s.id }))}
 								placeholder={studentsQ.isLoading ? "Memuat…" : "— Pilih —"}
@@ -270,36 +361,259 @@ export function LearningReportPage({
 							/>
 						</div>
 					) : null}
-					<div className="grid gap-1.5">
-						<Label htmlFor="lrp-cat">Tipe ujian utama</Label>
-						<ComboboxField
-							id="lrp-cat"
-							value={category}
-							onChange={(v) => {
-								setCategory(v);
-								setExcluded(new Set());
-							}}
-							options={cats.map((c) => ({ value: c.code, label: c.name }))}
-							placeholder={catsQ.isLoading ? "Memuat…" : "— Pilih tipe (mis. TKA / TO / UTBK) —"}
-							emptyText="Tidak ada tipe bernama itu."
-						/>
-					</div>
-					<div className="grid gap-1.5">
-						<Label htmlFor="lrp-basic">
-							Tes Kemampuan Dasar (opsional)
-						</Label>
-						<ComboboxField
-							id="lrp-basic"
-							value={basic}
-							onChange={setBasic}
-							options={cats.filter((c) => c.code !== category).map((c) => ({ value: c.code, label: c.name }))}
-							placeholder="— Tidak ada —"
-							emptyText="Tidak ada tipe bernama itu."
-						/>
-					</div>
 				</div>
 
-				{(audience === "self" || studentId) && (
+				{studentPicked && (
+					<div className="grid gap-2.5 rounded-md border border-brand-blue-200 bg-brand-blue-50/40 p-3">
+						<div className="flex flex-wrap items-center justify-between gap-2">
+							<Label className="text-sm font-semibold">
+								Ujian yang disertakan dalam laporan
+							</Label>
+							<div className="flex items-center gap-2">
+								<span className="text-xs text-muted-foreground">
+									{includedIds.length} dari {exams.length} terpilih
+								</span>
+								{included.size < exams.length ? (
+									<button
+										type="button"
+										className="text-xs text-brand-blue-700 hover:underline"
+										onClick={() => setAllChecked(true)}
+									>
+										Pilih semua
+									</button>
+								) : null}
+								{included.size > 0 ? (
+									<button
+										type="button"
+										className="text-xs text-brand-blue-700 hover:underline"
+										onClick={() => setAllChecked(false)}
+									>
+										Hapus semua
+									</button>
+								) : null}
+							</div>
+						</div>
+						{examsQ.isLoading ? (
+							<p className="text-sm text-muted-foreground">
+								Memuat daftar ujian…
+							</p>
+						) : exams.length === 0 ? (
+							<p className="text-sm text-muted-foreground">
+								Belum ada ujian yang sudah dikerjakan.
+							</p>
+						) : (
+							<>
+								<div className="relative">
+									<Search className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
+									<input
+										type="text"
+										value={examSearch}
+										onChange={(e) => setExamSearch(e.target.value)}
+										placeholder="Ketik untuk mencari ujian…"
+										className="h-9 w-full rounded-md border bg-background pr-3 pl-8 text-sm outline-none focus:border-brand-blue-400"
+									/>
+								</div>
+								{includedExams.length > 0 ? (
+									<div className="flex max-h-20 flex-wrap gap-1.5 overflow-y-auto">
+										{includedExams.map((e) => (
+											<span
+												key={e.id}
+												className="inline-flex items-center gap-1 rounded-full border border-brand-blue-300 bg-white px-2 py-0.5 text-xs"
+											>
+												<span className="max-w-40 truncate">{e.title}</span>
+												<button
+													type="button"
+													aria-label={`Keluarkan ${e.title}`}
+													className="text-muted-foreground hover:text-destructive"
+													onClick={() => toggleExam(e.id, false)}
+												>
+													<X className="size-3" />
+												</button>
+											</span>
+										))}
+									</div>
+								) : (
+									<p className="text-xs text-muted-foreground">
+										Belum ada ujian terpilih — centang di daftar bawah.
+									</p>
+								)}
+								<div className="flex gap-1.5 overflow-x-auto pb-0.5">
+									<button
+										type="button"
+										onClick={() => setTypeFilter("ALL")}
+										className={`shrink-0 rounded-full border px-2.5 py-1 text-xs font-medium transition-colors ${
+											typeFilter === "ALL"
+												? "border-brand-blue-600 bg-brand-blue-600 text-white"
+												: "bg-white text-muted-foreground hover:border-brand-blue-400 hover:text-foreground"
+										}`}
+									>
+										Semua tipe · {exams.length}
+									</button>
+									{examGroups.map(([cat, list]) => (
+										<button
+											key={cat || "none"}
+											type="button"
+											onClick={() => setTypeFilter(cat)}
+											className={`shrink-0 rounded-full border px-2.5 py-1 text-xs font-medium transition-colors ${
+												typeFilter === cat
+													? "border-brand-blue-600 bg-brand-blue-600 text-white"
+													: "bg-white text-muted-foreground hover:border-brand-blue-400 hover:text-foreground"
+											}`}
+										>
+											{groupName(cat, list)} · {list.length}
+										</button>
+									))}
+								</div>
+								<div className="flex max-h-72 flex-col gap-3 overflow-y-auto rounded-md border bg-white p-3">
+									{visibleGroups.every(([, l]) => l.filter(matchSearch).length === 0) && (
+										<p className="py-4 text-center text-xs text-muted-foreground">
+											Tidak ada ujian yang cocok dengan filter/pencarian.
+										</p>
+									)}
+									{visibleGroups.map(([cat, list]) => {
+										const visible = list.filter(matchSearch);
+										if (visible.length === 0) return null;
+										const allIn = list.every((e) => included.has(e.id));
+										return (
+											<div key={cat || "none"} className="grid gap-1.5">
+												<div className="flex items-center gap-2">
+													<Badge variant="secondary">{groupName(cat, list)}</Badge>
+													<span className="text-xs text-muted-foreground">
+														{list.length} ujian
+													</span>
+													<button
+														type="button"
+														className="text-xs text-brand-blue-700 hover:underline"
+														onClick={() => setGroupChecked(list, !allIn)}
+													>
+														{allIn ? "Kosongkan" : "Semua"}
+													</button>
+													<div className="h-px flex-1 bg-border" />
+												</div>
+												{visible.map((e) => {
+													const checked = included.has(e.id);
+													return (
+														<label
+															key={e.id}
+															className="flex cursor-pointer items-center gap-2 text-sm"
+														>
+															<input
+																type="checkbox"
+																className="size-4 accent-brand-blue-600"
+																checked={checked}
+																onChange={(ev) => toggleExam(e.id, ev.target.checked)}
+															/>
+															<span className="min-w-0 flex-1 truncate">
+																{e.title}
+															</span>
+															<Badge variant="outline" className="shrink-0">
+																{fmtDateShort(e.scheduledStartAt)}
+															</Badge>
+														</label>
+													);
+												})}
+											</div>
+										);
+									})}
+								</div>
+								<p className="text-xs text-muted-foreground">
+									Nilai per mapel dari ujian terpilih digabung dalam satu
+									matriks lintas tipe.
+								</p>
+							</>
+						)}
+					</div>
+				)}
+
+				{studentPicked && exams.length >= 2 && (
+					<div className="grid gap-2 rounded-md border p-3">
+						<Label className="text-sm font-semibold">
+							Perbandingan ujian{" "}
+							<span className="font-normal text-muted-foreground">(opsional)</span>
+						</Label>
+						<p className="text-xs text-muted-foreground">
+							Pilih dua ujian untuk dibandingkan — mis. try out SNBT awal vs
+							akhir program. Tabel perbandingan per mapel (beserta perubahan)
+							tampil di dokumen laporan.
+						</p>
+						<div className="grid gap-3 sm:grid-cols-2">
+							<div className="grid gap-1.5">
+								<Label htmlFor="lrp-cmpa" className="text-xs">
+									Ujian awal
+								</Label>
+								<ComboboxField
+									id="lrp-cmpa"
+									value={compareA}
+									onChange={pickCompare(setCompareA)}
+									options={compareOptions.filter((o) => o.value !== compareB)}
+									placeholder="— Tidak dibandingkan —"
+									emptyText="Tidak ada ujian bernama itu."
+								/>
+							</div>
+							<div className="grid gap-1.5">
+								<Label htmlFor="lrp-cmpb" className="text-xs">
+									Ujian akhir
+								</Label>
+								<ComboboxField
+									id="lrp-cmpb"
+									value={compareB}
+									onChange={pickCompare(setCompareB)}
+									options={compareOptions.filter((o) => o.value !== compareA)}
+									placeholder="— Tidak dibandingkan —"
+									emptyText="Tidak ada ujian bernama itu."
+								/>
+							</div>
+						</div>
+					</div>
+				)}
+
+				<div className="flex flex-wrap items-center gap-2">
+					<Button
+						onClick={handleShow}
+						disabled={
+							busy ||
+							includedIds.length === 0 ||
+							(audience !== "self" && !studentId)
+						}
+					>
+						<FileText className="mr-1.5 size-4" />
+						{busy ? "Menyiapkan…" : "Tampilkan Laporan"}
+					</Button>
+					{reportHtml ? (
+						<Button
+							variant="outline"
+							onClick={() => {
+								// Cetak dari iframe preview — dokumen yang sama
+								// persis, jadi hasil PDF = tampilan di layar.
+								const win = iframeRef.current?.contentWindow;
+								if (!win) {
+									toast.error("Preview belum siap — coba lagi.");
+									return;
+								}
+								win.focus();
+								win.print();
+							}}
+						>
+							<Printer className="mr-1.5 size-4" />
+							Cetak / Simpan PDF
+						</Button>
+					) : null}
+				</div>
+
+				{reportHtml ? (
+					// Preview lewat iframe — CSS global laporan (*, body, table)
+					// terisolasi di dokumen iframe, tidak menimpa halaman
+					// aplikasi (sebelumnya innerHTML → style bocor, layar
+					// "mengecil"). Print dari iframe = persis tampilannya.
+					<iframe
+						ref={iframeRef}
+						title="Preview laporan hasil belajar"
+						srcDoc={reportHtml}
+						className="mt-4 h-[80vh] w-full rounded-md border bg-white"
+					/>
+				) : null}
+
+				{studentPicked && (
 					<div className="grid gap-2 rounded-md border p-3">
 						<div className="flex flex-wrap items-center justify-between gap-2">
 							<Label className="text-sm font-semibold">
@@ -379,103 +693,6 @@ export function LearningReportPage({
 						)}
 					</div>
 				)}
-
-				{category ? (
-					<div className="grid gap-2">
-						<Label>Ujian yang disertakan</Label>
-						{examsQ.isLoading ? (
-							<p className="text-sm text-muted-foreground">
-								Memuat daftar ujian…
-							</p>
-						) : catExams.length === 0 ? (
-							<p className="text-sm text-muted-foreground">
-								Belum ada ujian bertipe ini yang sudah dikerjakan — laporan
-								akan kosong untuk tabel utama.
-							</p>
-						) : (
-							<div className="flex max-h-44 flex-col gap-1.5 overflow-y-auto rounded-md border p-3">
-								{catExams.map((e) => {
-									const checked = !excluded.has(e.id);
-									return (
-										<label
-											key={e.id}
-											className="flex cursor-pointer items-center gap-2 text-sm"
-										>
-											<input
-												type="checkbox"
-												className="size-4 accent-brand-blue-600"
-												checked={checked}
-												onChange={() => {
-													const next = new Set(excluded);
-													if (checked) next.add(e.id);
-													else next.delete(e.id);
-													setExcluded(next);
-												}}
-											/>
-											<span className="min-w-0 flex-1 truncate">
-												{e.title}
-											</span>
-											<Badge variant="outline" className="shrink-0">
-												{fmtDateShort(e.scheduledStartAt)}
-											</Badge>
-										</label>
-									);
-								})}
-							</div>
-						)}
-						{catExams.length > 0 ? (
-							<p className="text-xs text-muted-foreground">
-								{includedIds.length} dari {catExams.length} ujian disertakan.
-							</p>
-						) : null}
-					</div>
-				) : null}
-
-				<div className="flex flex-wrap items-center gap-2">
-					<Button
-						onClick={handleShow}
-						disabled={
-							busy ||
-							!category ||
-							(audience !== "self" && !studentId)
-						}
-					>
-						<FileText className="mr-1.5 size-4" />
-						{busy ? "Menyiapkan…" : "Tampilkan Laporan"}
-					</Button>
-					{reportHtml ? (
-						<Button
-							variant="outline"
-							onClick={() => {
-								// Cetak dari iframe preview — dokumen yang sama
-								// persis, jadi hasil PDF = tampilan di layar.
-								const win = iframeRef.current?.contentWindow;
-								if (!win) {
-									toast.error("Preview belum siap — coba lagi.");
-									return;
-								}
-								win.focus();
-								win.print();
-							}}
-						>
-							<Printer className="mr-1.5 size-4" />
-							Cetak / Simpan PDF
-						</Button>
-					) : null}
-				</div>
-
-				{reportHtml ? (
-					// Preview lewat iframe — CSS global laporan (*, body, table)
-					// terisolasi di dokumen iframe, tidak menimpa halaman
-					// aplikasi (sebelumnya innerHTML → style bocor, layar
-					// "mengecil"). Print dari iframe = persis tampilannya.
-					<iframe
-						ref={iframeRef}
-						title="Preview laporan hasil belajar"
-						srcDoc={reportHtml}
-						className="mt-4 h-[80vh] w-full rounded-md border bg-white"
-					/>
-				) : null}
 			</CardContent>
 		</Card>
 	);

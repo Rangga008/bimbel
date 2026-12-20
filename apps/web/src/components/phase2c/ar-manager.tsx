@@ -1,8 +1,8 @@
 "use client";
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
-import { MessageCircle } from 'lucide-react';
+import { BellRing, Flag, MessageCircle, Undo2 } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -15,6 +15,9 @@ import { useDebouncedValue } from '@/lib/use-debounced-value';
 import { rupiah } from '@/components/phase2a/invoices-manager';
 import type { ArInvoice, RefundRow } from '@/lib/phase2c-types';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { FilterSheet } from '@/components/shared/filter-sheet';
+import { ListPager } from '@/components/shared/list-pager';
+import { useSheetDraft } from '@/lib/use-sheet-draft';
 
 function err(e: unknown, fb: string) {
   return e instanceof ApiError ? e.message : fb;
@@ -46,11 +49,11 @@ function bucketOf(inv: ArInvoice): 'overdue' | 'dueSoon' | 'later' {
 
 const BUCKET_META = {
   overdue: {
-    title: 'Lewat jatuh tempo — perlu ditagih sekarang',
+    title: 'Lewat jatuh tempo',
     cls: 'border-destructive/40 bg-destructive/5',
   },
   dueSoon: {
-    title: 'Jatuh tempo ≤ 7 hari — kirim reminder sebelum lewat',
+    title: 'Jatuh tempo ≤ 7 hari',
     cls: 'border-warning-300 bg-warning-50/60',
   },
   later: { title: 'Belum jatuh tempo', cls: '' },
@@ -70,6 +73,13 @@ export function ArManager({ canRefund }: { canRefund: boolean }) {
   const [levelId, setLevelId] = useState('');
   const [groupId, setGroupId] = useState('');
   const [studentId, setStudentId] = useState('');
+  // Draft komposisi filter di dalam sheet — diterapkan saat sheet ditutup.
+  const filterDraft = useSheetDraft(
+    { reminder, studentId, programId, levelId, groupId },
+    (v) => { setReminder(v.reminder); setStudentId(v.studentId); setProgramId(v.programId); setLevelId(v.levelId); setGroupId(v.groupId); },
+  );
+  const [page, setPage] = useState(0);
+  const [pageSize, setPageSize] = useState(10);
   const [refundInv, setRefundInv] = useState<ArInvoice | null>(null);
   const [amount, setAmount] = useState('');
   const [reason, setReason] = useState('');
@@ -89,6 +99,11 @@ export function ArManager({ canRefund }: { canRefund: boolean }) {
       return apiFetch<ArInvoice[]>(`/ar${qs ? `?${qs}` : ''}`);
     },
   });
+
+  // Filter/pencarian baru = kembali ke halaman pertama.
+  useEffect(() => {
+    setPage(0);
+  }, [debouncedSearch, reminder, overdue, programId, levelId, groupId, studentId]);
 
   // Opsi filter — daftar read-only yang sudah ada.
   const stale = { staleTime: 5 * 60 * 1000, retry: 1 };
@@ -115,13 +130,13 @@ export function ArManager({ canRefund }: { canRefund: boolean }) {
     ...stale,
   });
   const levelOpts =
-    (programId
-      ? programsQ.data?.find((p) => p.id === programId)?.levels
+    (filterDraft.values.programId
+      ? programsQ.data?.find((p) => p.id === filterDraft.values.programId)?.levels
       : programsQ.data?.flatMap((p) => p.levels)) ?? [];
   const groupOpts = (groupsQ.data ?? []).filter(
     (g) =>
-      (!programId || g.programId === programId) &&
-      (!levelId || g.levelId === levelId),
+      (!filterDraft.values.programId || g.programId === filterDraft.values.programId) &&
+      (!filterDraft.values.levelId || g.levelId === filterDraft.values.levelId),
   );
 
   const remindM = useMutation({
@@ -204,8 +219,7 @@ export function ArManager({ canRefund }: { canRefund: boolean }) {
           <p className="truncate" title={program}>{program}</p>
         </td>
         <td className="px-3 py-2 align-top whitespace-nowrap">
-          {dueLabel(inv, d)}
-          {d !== null && d < 0 ? <Badge variant="destructive" className="ml-1.5">OVERDUE</Badge> : null}
+          <span className={d !== null && d < 0 ? 'font-medium text-destructive' : ''}>{dueLabel(inv, d)}</span>
         </td>
         <td className="px-3 py-2 align-top text-right font-medium tabular-nums whitespace-nowrap">
           {rupiah(inv.outstanding)}
@@ -220,25 +234,46 @@ export function ArManager({ canRefund }: { canRefund: boolean }) {
           ) : null}
         </td>
         <td className="px-3 py-2 align-top whitespace-nowrap text-right">
-          <span className="inline-flex flex-wrap items-center justify-end gap-1">
+          <span className="inline-flex items-center justify-end gap-0.5">
             <Button
-              size="sm"
+              size="icon-sm"
               variant="default"
+              aria-label={`Kirim reminder WhatsApp untuk ${inv.number}`}
+              title="Kirim reminder WhatsApp"
               disabled={sendRemindM.isPending}
               onClick={() => sendRemindM.mutate(inv.id)}
             >
               <MessageCircle className="size-4" />
-              Kirim WA
             </Button>
-            <Button size="sm" variant="ghost" disabled={remindM.isPending} onClick={() => remindM.mutate({ id: inv.id, status: 'PENDING' })}>
-              Tandai
+            <Button
+              size="icon-sm"
+              variant="ghost"
+              aria-label={`Tandai ${inv.number} perlu ditagih`}
+              title="Tandai perlu ditagih"
+              disabled={remindM.isPending}
+              onClick={() => remindM.mutate({ id: inv.id, status: 'PENDING' })}
+            >
+              <Flag className="size-4 text-warning-600" />
             </Button>
-            <Button size="sm" variant="ghost" disabled={remindM.isPending} onClick={() => remindM.mutate({ id: inv.id, status: 'SENT' })}>
-              Diingatkan
+            <Button
+              size="icon-sm"
+              variant="ghost"
+              aria-label={`Tandai ${inv.number} sudah diingatkan`}
+              title="Tandai sudah diingatkan"
+              disabled={remindM.isPending}
+              onClick={() => remindM.mutate({ id: inv.id, status: 'SENT' })}
+            >
+              <BellRing className="size-4 text-primary" />
             </Button>
             {canRefund ? (
-              <Button size="sm" variant="ghost" className="text-muted-foreground" onClick={() => { setRefundInv(inv); setAmount(String(Math.round(inv.outstanding))); setReason(''); }}>
-                Refund
+              <Button
+                size="icon-sm"
+                variant="ghost"
+                aria-label={`Refund ${inv.number}`}
+                title="Refund — kembalikan uang yang sudah dibayar"
+                onClick={() => { setRefundInv(inv); setAmount(String(Math.round(inv.outstanding))); setReason(''); }}
+              >
+                <Undo2 className="size-4 text-muted-foreground" />
               </Button>
             ) : null}
           </span>
@@ -247,10 +282,20 @@ export function ArManager({ canRefund }: { canRefund: boolean }) {
     );
   }
 
+  // Daftar diurutkan menurut urgensi (overdue → ≤7 hari → nanti) lalu diiris
+  // per halaman — bucket digroup dari irisan halaman aktif, jadi tampilan
+  // tetap terbatas berapa pun jumlah datanya.
+  const rank = { overdue: 0, dueSoon: 1, later: 2 } as const;
+  const allInv = listQ.data ?? [];
+  const ordered = [...allInv].sort((a, b) => rank[bucketOf(a)] - rank[bucketOf(b)]);
+  const pageCount = Math.max(1, Math.ceil(ordered.length / pageSize));
+  const safePage = Math.min(page, pageCount - 1);
+  const pageSlice = ordered.slice(safePage * pageSize, (safePage + 1) * pageSize);
   const groups = (['overdue', 'dueSoon', 'later'] as const).map((b) => ({
     key: b,
     meta: BUCKET_META[b],
-    items: (listQ.data ?? []).filter((inv) => bucketOf(inv) === b),
+    items: pageSlice.filter((inv) => bucketOf(inv) === b),
+    totalCount: allInv.filter((inv) => bucketOf(inv) === b).length,
   }));
 
   return (
@@ -272,18 +317,31 @@ export function ArManager({ canRefund }: { canRefund: boolean }) {
       </div>
 
       <div className="flex flex-wrap items-center gap-2">
-        <Badge variant="destructive">Lewat tempo: {groups[0].items.length}</Badge>
-        <Badge variant="warning">≤7 hari lagi: {groups[1].items.length}</Badge>
+        <Badge variant="destructive">Lewat tempo: {groups[0].totalCount}</Badge>
+        <Badge variant="warning">≤7 hari lagi: {groups[1].totalCount}</Badge>
         <Badge variant="outline">Total outstanding: {listQ.data?.length ?? 0}</Badge>
       </div>
 
       <div className="flex flex-wrap gap-2">
         <Input placeholder="Cari nomor / nama siswa" value={search} onChange={(e) => setSearch(e.target.value)} className="max-w-xs" />
-        <div className="w-full sm:w-40">
+        <FilterSheet
+          title="Filter Piutang"
+          activeCount={[reminder, studentId, programId, levelId, groupId].filter(Boolean).length}
+          chips={[
+            ...(reminder ? [{ label: `Reminder: ${reminder === 'NONE' ? 'Belum dikirim' : reminder === 'SENT' ? 'Sudah dikirim' : 'PENDING'}`, onRemove: () => setReminder('') }] : []),
+            ...(studentId ? [{ label: `Siswa: ${(studentsQ.data ?? []).find((x) => x.id === studentId)?.user.name ?? 'terpilih'}`, onRemove: () => setStudentId('') }] : []),
+            ...(programId ? [{ label: `Program: ${(programsQ.data ?? []).find((x) => x.id === programId)?.name ?? 'terpilih'}`, onRemove: () => { setProgramId(''); setLevelId(''); setGroupId(''); } }] : []),
+            ...(levelId ? [{ label: `Jenjang: ${levelOpts.find((x) => x.id === levelId)?.name ?? 'terpilih'}`, onRemove: () => { setLevelId(''); setGroupId(''); } }] : []),
+            ...(groupId ? [{ label: `Kelompok: ${groupOpts.find((x) => x.id === groupId)?.name ?? 'terpilih'}`, onRemove: () => setGroupId('') }] : []),
+          ]}
+          onReset={() => { filterDraft.reset(); setReminder(''); setStudentId(''); setProgramId(''); setLevelId(''); setGroupId(''); }}
+          onApply={filterDraft.apply}
+        >
           <ComboboxField
             id="ar-reminder-filter"
-            value={reminder}
-            onChange={setReminder}
+            label="Status Reminder"
+            value={filterDraft.values.reminder}
+            onChange={(v) => filterDraft.set('reminder', v)}
             options={[
               { value: 'NONE', label: 'Belum dikirim' },
               { value: 'PENDING', label: 'PENDING' },
@@ -291,44 +349,39 @@ export function ArManager({ canRefund }: { canRefund: boolean }) {
             ]}
             placeholder="Semua reminder"
           />
-        </div>
-        <div className="w-full sm:w-52">
           <ComboboxField
             id="ar-student-filter"
-            value={studentId}
-            onChange={setStudentId}
+            label="Siswa"
+            value={filterDraft.values.studentId}
+            onChange={(v) => filterDraft.set('studentId', v)}
             options={(studentsQ.data ?? []).map((s) => ({ value: s.id, label: s.user.name }))}
             placeholder="Semua siswa"
           />
-        </div>
-        <div className="w-full sm:w-52">
           <ComboboxField
             id="ar-program-filter"
-            value={programId}
-            onChange={(v) => { setProgramId(v); setLevelId(''); setGroupId(''); }}
+            label="Program"
+            value={filterDraft.values.programId}
+            onChange={(v) => filterDraft.setMany({ programId: v, levelId: '', groupId: '' })}
             options={(programsQ.data ?? []).map((p) => ({ value: p.id, label: p.name }))}
             placeholder="Semua program"
           />
-        </div>
-        <div className="w-full sm:w-48">
           <ComboboxField
             id="ar-level-filter"
-            value={levelId}
-            onChange={(v) => { setLevelId(v); setGroupId(''); }}
+            label="Jenjang"
+            value={filterDraft.values.levelId}
+            onChange={(v) => filterDraft.setMany({ levelId: v, groupId: '' })}
             options={levelOpts.map((l) => ({ value: l.id, label: l.name }))}
             placeholder="Semua jenjang"
           />
-        </div>
-        <div className="w-full sm:w-52">
           <ComboboxField
             id="ar-group-filter"
-            value={groupId}
-            onChange={setGroupId}
+            label="Kelompok"
+            value={filterDraft.values.groupId}
+            onChange={(v) => filterDraft.set('groupId', v)}
             options={groupOpts.map((g) => ({ value: g.id, label: g.code ? `${g.code} — ${g.name}` : g.name }))}
             placeholder="Semua kelompok"
           />
-        </div>
-        <label className="flex items-center gap-2 text-sm">
+        </FilterSheet><label className="flex items-center gap-2 text-sm">
           <input type="checkbox" checked={overdue} onChange={(e) => setOverdue(e.target.checked)} />
           Jatuh tempo saja
         </label>
@@ -345,7 +398,7 @@ export function ArManager({ canRefund }: { canRefund: boolean }) {
           <section key={g.key} className={`flex flex-col gap-2 ${g.meta.cls ? `rounded-lg border p-3 ${g.meta.cls}` : ''}`}>
             <h2 className="text-sm font-semibold">
               {g.meta.title}
-              <span className="ml-2 font-normal text-muted-foreground">({g.items.length})</span>
+              <span className="ml-2 font-normal text-muted-foreground">({g.totalCount})</span>
             </h2>
             <div className="overflow-x-auto rounded-md border bg-background">
               <table className="w-full min-w-[960px] text-sm">
@@ -367,6 +420,16 @@ export function ArManager({ canRefund }: { canRefund: boolean }) {
           </section>
         ) : null,
       )}
+
+      <ListPager
+        page={safePage}
+        pageCount={pageCount}
+        total={ordered.length}
+        shown={pageSize}
+        onPageChange={setPage}
+        pageSize={pageSize}
+        onPageSizeChange={(sz) => { setPageSize(sz); setPage(0); }}
+      />
 
       <Dialog open={refundInv !== null} onOpenChange={(o) => { if (!o) setRefundInv(null); }}>
         <DialogContent>

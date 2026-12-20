@@ -1,5 +1,5 @@
 import { Type } from 'class-transformer';
-import { IsIn, IsNotEmpty, IsNumber, IsOptional, IsString, IsUUID, MaxLength, Min } from 'class-validator';
+import { IsIn, IsNotEmpty, IsNumber, IsOptional, IsString, IsUUID, MaxLength, Min, IsBoolean } from 'class-validator';
 
 export class CreateRefundDto {
   @IsUUID('4', { message: 'invoiceId tidak valid.' })
@@ -45,4 +45,44 @@ export class ManualLedgerEntryDto {
   @IsOptional()
   @IsString()
   occurredAt?: string;
+
+  @IsOptional()
+  @IsUUID('4', { message: 'categoryId tidak valid.' })
+  categoryId?: string;
+}
+
+export class CreateTransactionCategoryDto {
+  @IsString()
+  @IsNotEmpty({ message: 'Nama tipe wajib diisi.' })
+  @MaxLength(100, { message: 'Nama maksimal 100 karakter.' })
+  name: string;
+
+  @IsIn(['IN', 'OUT'], { message: 'Arah harus IN (pemasukan) atau OUT (pengeluaran).' })
+  direction: 'IN' | 'OUT';
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsNumber()
+  sortOrder?: number;
+}
+
+export class UpdateTransactionCategoryDto {
+  @IsOptional()
+  @IsString()
+  @IsNotEmpty({ message: 'Nama tipe tidak boleh kosong.' })
+  @MaxLength(100, { message: 'Nama maksimal 100 karakter.' })
+  name?: string;
+
+  @IsOptional()
+  @IsIn(['IN', 'OUT'], { message: 'Arah harus IN (pemasukan) atau OUT (pengeluaran).' })
+  direction?: 'IN' | 'OUT';
+
+  @IsOptional()
+  @IsBoolean()
+  isActive?: boolean;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsNumber()
+  sortOrder?: number;
 }

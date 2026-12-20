@@ -2,6 +2,7 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
+import { Eye, Trash2 } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
@@ -18,6 +19,8 @@ import type { BudgetRow, ExpenseRow, ExpenseSummary, FinancialAccount } from '@/
 import { BUDGET_CATEGORIES } from '@/lib/phase2d-types';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { ConfirmDialog } from '@/components/shared/confirm-dialog';
+import { FilterSheet } from '@/components/shared/filter-sheet';
+import { useSheetDraft } from '@/lib/use-sheet-draft';
 
 function err(e: unknown, fb: string) {
   return e instanceof ApiError ? e.message : fb;
@@ -29,6 +32,11 @@ export function ExpenseManager({ canManage }: { canManage: boolean }) {
   const [period, setPeriod] = useState(new Date().toISOString().slice(0, 7)); // YYYY-MM
   const [category, setCategory] = useState('');
   const [accountId, setAccountId] = useState('');
+  // Draft komposisi filter di dalam sheet — diterapkan saat sheet ditutup.
+  const filterDraft = useSheetDraft(
+    { category, accountId },
+    (v) => { setCategory(v.category); setAccountId(v.accountId); },
+  );
   const [search, setSearch] = useState('');
   const debouncedSearch = useDebouncedValue(search);
   const [open, setOpen] = useState(false);
@@ -140,24 +148,33 @@ export function ExpenseManager({ canManage }: { canManage: boolean }) {
           onChange={(e) => setPeriod(e.target.value)}
           className="h-9 rounded-md border border-input bg-background px-3"
         />
-        <div className="w-full sm:w-56">
+        <FilterSheet
+          title="Filter Pengeluaran"
+          activeCount={[category, accountId].filter(Boolean).length}
+          chips={[
+            ...(category ? [{ label: `Kategori: ${BUDGET_CATEGORIES.find((x) => x.value === category)?.label ?? category}`, onRemove: () => setCategory('') }] : []),
+            ...(accountId ? [{ label: `Akun: ${(accountsQ.data ?? []).find((x) => x.id === accountId)?.name ?? 'terpilih'}`, onRemove: () => setAccountId('') }] : []),
+          ]}
+          onReset={() => { filterDraft.reset(); setCategory(''); setAccountId(''); }}
+          onApply={filterDraft.apply}
+        >
           <ComboboxField
             id="exp-filter-category"
-            value={category}
-            onChange={setCategory}
+            label="Kategori"
+            value={filterDraft.values.category}
+            onChange={(v) => filterDraft.set('category', v)}
             options={BUDGET_CATEGORIES.map((c) => ({ value: c.value, label: c.label }))}
             placeholder="Semua kategori"
           />
-        </div>
-        <div className="w-full sm:w-56">
           <ComboboxField
             id="exp-filter-account"
-            value={accountId}
-            onChange={setAccountId}
+            label="Akun Kas/Bank"
+            value={filterDraft.values.accountId}
+            onChange={(v) => filterDraft.set('accountId', v)}
             options={(accountsQ.data ?? []).map((a) => ({ value: a.id, label: `${a.name} (${a.code || a.type})` }))}
             placeholder="Semua akun"
           />
-        </div>
+        </FilterSheet>
         <input
           placeholder="Cari deskripsi..."
           value={search}
@@ -216,18 +233,29 @@ export function ExpenseManager({ canManage }: { canManage: boolean }) {
                     ) : '—'}
                   </td>
                   <td className="px-3 py-2 align-top text-right whitespace-nowrap">
-                    <Button variant="ghost" size="sm" onClick={() => setDetail(e)}>Detail</Button>
-                    {canManage ? (
+                    <span className="inline-flex items-center justify-end gap-0.5">
                       <Button
                         variant="ghost"
-                        size="sm"
-                        className="text-destructive"
-                        disabled={deleteM.isPending}
-                        onClick={() => setToDelete(e)}
+                        size="icon-sm"
+                        aria-label="Detail pengeluaran"
+                        title="Detail pengeluaran"
+                        onClick={() => setDetail(e)}
                       >
-                        Hapus
+                        <Eye className="size-4 text-primary" />
                       </Button>
-                    ) : null}
+                      {canManage ? (
+                        <Button
+                          variant="ghost"
+                          size="icon-sm"
+                          aria-label="Hapus pengeluaran"
+                          title="Hapus pengeluaran"
+                          disabled={deleteM.isPending}
+                          onClick={() => setToDelete(e)}
+                        >
+                          <Trash2 className="size-4 text-destructive" />
+                        </Button>
+                      ) : null}
+                    </span>
                   </td>
                 </tr>
               ))}

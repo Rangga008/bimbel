@@ -14,6 +14,8 @@ import { EmptyState } from '@/components/shared/empty-state';
 import { ComboboxField } from '@/components/shared/combobox-field';
 import { apiFetch, ApiError } from '@/lib/api-client';
 import type { MasterItem, ProgramItem } from '@/lib/phase1a-types';
+import { FilterSheet } from '@/components/shared/filter-sheet';
+import { useSheetDraft } from '@/lib/use-sheet-draft';
 import {
   Phase1aFormDialog,
   Phase1aSelectField,
@@ -55,6 +57,11 @@ export function ProgramsListPart({
   const [search, setSearch] = useState('');
   const [subjectFilter, setSubjectFilter] = useState('');
   const [categoryFilter, setCategoryFilter] = useState('');
+  // Draft komposisi filter di dalam sheet — diterapkan saat sheet ditutup.
+  const filterDraft = useSheetDraft(
+    { categoryFilter, subjectFilter },
+    (v) => { setCategoryFilter(v.categoryFilter); setSubjectFilter(v.subjectFilter); },
+  );
 
   const programsQuery = useQuery({
     queryKey: ['programs'],
@@ -126,24 +133,37 @@ export function ProgramsListPart({
             className="pl-9"
           />
         </div>
-        <div className="w-full sm:w-48">
+        <FilterSheet
+          title="Filter Program"
+          activeCount={[categoryFilter, subjectFilter].filter(Boolean).length}
+          chips={[
+            ...(categoryFilter
+              ? [{ label: `Kategori: ${CATEGORY_OPTIONS.find((x) => x.value === categoryFilter)?.label ?? 'terpilih'}`, onRemove: () => setCategoryFilter('') }]
+              : []),
+            ...(subjectFilter
+              ? [{ label: `Mapel: ${(subjectsQuery.data ?? []).find((x) => x.id === subjectFilter)?.name ?? 'terpilih'}`, onRemove: () => setSubjectFilter('') }]
+              : []),
+          ]}
+          onReset={() => { filterDraft.reset(); setCategoryFilter(''); setSubjectFilter(''); }}
+          onApply={filterDraft.apply}
+        >
           <ComboboxField
             id="program-category-filter"
-            value={categoryFilter}
-            onChange={setCategoryFilter}
+            label="Kategori Kelas"
+            value={filterDraft.values.categoryFilter}
+            onChange={(v) => filterDraft.set('categoryFilter', v)}
             options={CATEGORY_OPTIONS}
             placeholder="- Semua kategori -"
           />
-        </div>
-        <div className="w-full sm:w-56">
           <ComboboxField
             id="program-subject-filter"
-            value={subjectFilter}
-            onChange={setSubjectFilter}
+            label="Mata Pelajaran"
+            value={filterDraft.values.subjectFilter}
+            onChange={(v) => filterDraft.set('subjectFilter', v)}
             options={(subjectsQuery.data ?? []).map((s) => ({ value: s.id, label: `${s.code} — ${s.name}` }))}
             placeholder="- Semua mapel -"
           />
-        </div>
+        </FilterSheet>
       </div>
       {programsQuery.isLoading ? <Skeleton className="h-28 w-full" /> : null}
       {!programsQuery.isLoading && programs.length === 0 ? (

@@ -1,4 +1,6 @@
-import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, Inject, Injectable, NotFoundException, Optional } from '@nestjs/common';
+import Redis from 'ioredis';
+import { REDIS_CLIENT } from '../../common/redis/redis.constants';
 import { PrismaService } from '../../common/prisma/prisma.service';
 import { AuditService } from '../../common/audit/audit.service';
 import { TutorScopeService } from '../../common/tutor-scope/tutor-scope.service';
@@ -28,6 +30,7 @@ export class ExamProctoringService {
     private readonly tutorScope: TutorScopeService,
     private readonly settings: SettingsService,
     private readonly attempts: ExamAttemptsService,
+    @Optional() @Inject(REDIS_CLIENT) private readonly redis?: Redis,
   ) {}
 
   /** Batas pelanggaran dari Pengaturan > Ujian (default 3). */
@@ -258,6 +261,28 @@ export class ExamProctoringService {
     }
 
     const limit = await this.violationLimit();
+
+    // Dedup pelanggaran sejenis dalam jendela 60 detik — klien iPhone
+    // melaporkan dua kali untuk kejadian yang sama (sekali saat keluar
+    // via keepalive, sekali saat kembali karena laporan pertama belum
+    // pasti terkirim). Tanpa dedup siswa terkunci dua kali lebih cepat
+    // untuk satu kali kejadian.
+    if (this.redis) {
+      try {
+        const dedupKey = `viol-dedup:${attemptId}:${dto.violationType}`;
+        const first = await this.redis.set(dedupKey, '1', 'EX', 60, 'NX');
+        if (!first) {
+          return {
+            success: true,
+            violationCount: attempt.violationCount,
+            locked: false,
+            message: 'Pelanggaran duplikat — diabaikan.',
+          };
+        }
+      } catch {
+        // Redis mati — dedup dilewati, pelanggaran tetap dicatat.
+      }
+    }
 
     // Increment violation count
     const updated = await this.prisma.examAttempt.update({

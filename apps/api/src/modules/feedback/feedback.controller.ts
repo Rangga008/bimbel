@@ -26,10 +26,13 @@ import {
 import { PERMISSION_CODES } from '../rbac/permissions.constants';
 import { AuditService } from '../../common/audit/audit.service';
 import { FeedbackService } from './feedback.service';
+import { SessionFeedbackService } from './session-feedback.service';
 import {
+  BrowseSessionFeedbackQueryDto,
   FeedbackWeekQueryDto,
   GROUP_REMINDER_TYPES,
   SubmitFeedbackDto,
+  SubmitSessionFeedbackDto,
 } from './dto/feedback.dto';
 import type { GroupReminderType } from './dto/feedback.dto';
 
@@ -38,6 +41,7 @@ import type { GroupReminderType } from './dto/feedback.dto';
 export class FeedbackController {
   constructor(
     private readonly feedback: FeedbackService,
+    private readonly sessionFeedback: SessionFeedbackService,
     private readonly audit: AuditService,
   ) {}
 
@@ -77,6 +81,71 @@ export class FeedbackController {
     @Body() dto: SubmitFeedbackDto,
   ) {
     return this.feedback.submit(actor, dto);
+  }
+
+  // ===== Feedback per sesi (ortu & siswa mengisi) =====
+
+  /** Konteks pengisian per sesi: sesi 21 hari terakhir yang sudah berlangsung. */
+  @Get('me/session-feedback/context')
+  @RequireAnyPermissions(
+    PERMISSION_CODES.DASHBOARD_ORANG_TUA_VIEW,
+    PERMISSION_CODES.DASHBOARD_SISWA_VIEW,
+  )
+  mySessionContext(@CurrentUser() actor: AuthenticatedUser) {
+    return this.sessionFeedback.mySessionContext(actor);
+  }
+
+  /** Upsert feedback untuk satu sesi (unik per sesi×siswa). */
+  @Post('me/session-feedback')
+  @RequireAnyPermissions(
+    PERMISSION_CODES.DASHBOARD_ORANG_TUA_VIEW,
+    PERMISSION_CODES.DASHBOARD_SISWA_VIEW,
+  )
+  submitSessionFeedback(
+    @CurrentUser() actor: AuthenticatedUser,
+    @Body() dto: SubmitSessionFeedbackDto,
+  ) {
+    return this.sessionFeedback.submitSession(actor, dto);
+  }
+
+  // ===== Penjelajahan feedback sesi (tutor: sesinya; admin/staff: semua) =====
+
+  /** Browse feedback sesi — filter periode minggu/bulan + dimensi lainnya. */
+  @Get('session-feedback')
+  @RequirePermissions(PERMISSION_CODES.GROUP_VIEW)
+  browseSessionFeedback(
+    @CurrentUser() actor: AuthenticatedUser,
+    @Query() q: BrowseSessionFeedbackQueryDto,
+  ) {
+    return this.sessionFeedback.browse(actor, q);
+  }
+
+  /** Export browse ke Excel dengan filter yang sama. */
+  @Get('session-feedback/export')
+  @RequirePermissions(PERMISSION_CODES.GROUP_VIEW)
+  async exportSessionFeedback(
+    @CurrentUser() actor: AuthenticatedUser,
+    @Query() q: BrowseSessionFeedbackQueryDto,
+    @Res({ passthrough: true }) res: Response,
+    @Req() req: Request,
+  ) {
+    const { buffer, filename, count } = await this.sessionFeedback.exportXlsx(actor, q);
+    await this.audit.log({
+      actorId: actor.id,
+      action: 'SESSION_FEEDBACK_EXPORTED',
+      entity: 'SessionFeedback',
+      entityId: 'export',
+      newData: { count, week: q.week ?? null, month: q.month ?? null },
+      ipAddress: req.ip,
+      userAgent: req.headers['user-agent'],
+    });
+    res.set({
+      'Content-Type':
+        'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      'Content-Disposition': `attachment; filename="${filename}"`,
+      'Content-Length': String(buffer.length),
+    });
+    res.send(buffer);
   }
 
   // ===== Tampilan kelompok (tutor anggota + staff) =====

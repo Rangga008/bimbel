@@ -9,6 +9,8 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ComboboxField } from "@/components/shared/combobox-field";
 import { apiFetch } from "@/lib/api-client";
+import { FilterSheet } from "@/components/shared/filter-sheet";
+import { useSheetDraft } from "@/lib/use-sheet-draft";
 import type {
 	AuditLogListResponse,
 	AuditLogMeta,
@@ -35,6 +37,11 @@ export function AuditLogsViewer() {
 	const [entity, setEntity] = useState("");
 	const [from, setFrom] = useState("");
 	const [to, setTo] = useState("");
+	// Draft komposisi filter di dalam sheet — diterapkan saat sheet ditutup.
+	const filterDraft = useSheetDraft(
+		{ actorId, action, entity, from, to },
+		(v) => { setActorId(v.actorId); setAction(v.action); setEntity(v.entity); setFrom(v.from); setTo(v.to); setPage(1); },
+	);
 	const [page, setPage] = useState(1);
 	const [expandedId, setExpandedId] = useState<string | null>(null);
 
@@ -76,60 +83,62 @@ export function AuditLogsViewer() {
 
 			<Card>
 				<CardContent className="flex flex-wrap items-end gap-2 py-4">
-					<div className="w-full sm:w-48">
+					<FilterSheet
+						title="Filter Audit Log"
+						activeCount={[actorId, action, entity, from, to].filter(Boolean).length}
+						chips={[
+							...(actorId ? [{ label: `Actor: ${(metaQ.data?.actors ?? []).find((x) => x.id === actorId)?.name ?? 'terpilih'}`, onRemove: () => { setActorId(''); setPage(1); } }] : []),
+							...(action ? [{ label: `Action: ${action}`, onRemove: () => { setAction(''); setPage(1); } }] : []),
+							...(entity ? [{ label: `Entity: ${entity}`, onRemove: () => { setEntity(''); setPage(1); } }] : []),
+							...(from ? [{ label: `Dari ${from}`, onRemove: () => { setFrom(''); setPage(1); } }] : []),
+							...(to ? [{ label: `Sampai ${to}`, onRemove: () => { setTo(''); setPage(1); } }] : []),
+						]}
+						onReset={() => { filterDraft.reset(); setActorId(''); setAction(''); setEntity(''); setFrom(''); setTo(''); setPage(1); }}
+						onApply={filterDraft.apply}
+					>
 						<ComboboxField
 							id="audit-actor"
 							label="Actor"
-							value={actorId}
-							onChange={(v) => { setActorId(v); setPage(1); }}
+							value={filterDraft.values.actorId}
+							onChange={(v) => filterDraft.set('actorId', v)}
 							options={(metaQ.data?.actors ?? []).map((a) => ({ value: a.id, label: a.name }))}
 							placeholder="Semua"
 						/>
-					</div>
-					<div className="w-full sm:w-56">
 						<ComboboxField
 							id="audit-action"
 							label="Action"
-							value={action}
-							onChange={(v) => { setAction(v); setPage(1); }}
+							value={filterDraft.values.action}
+							onChange={(v) => filterDraft.set('action', v)}
 							options={(metaQ.data?.actions ?? []).map((a) => ({ value: a, label: a }))}
 							placeholder="Semua"
 						/>
-					</div>
-					<div className="w-full sm:w-48">
 						<ComboboxField
 							id="audit-entity"
 							label="Entity"
-							value={entity}
-							onChange={(v) => { setEntity(v); setPage(1); }}
+							value={filterDraft.values.entity}
+							onChange={(v) => filterDraft.set('entity', v)}
 							options={(metaQ.data?.entities ?? []).map((en) => ({ value: en, label: en }))}
 							placeholder="Semua"
 						/>
-					</div>
-					<label className="flex flex-col gap-1 text-xs">
-						Dari
-						<input
-							type="date"
-							className={selectCls}
-							value={from}
-							onChange={(e) => {
-								setFrom(e.target.value);
-								setPage(1);
-							}}
-						/>
-					</label>
-					<label className="flex flex-col gap-1 text-xs">
-						Sampai
-						<input
-							type="date"
-							className={selectCls}
-							value={to}
-							onChange={(e) => {
-								setTo(e.target.value);
-								setPage(1);
-							}}
-						/>
-					</label>
+						<label className="flex flex-col gap-1 text-xs">
+							Dari
+							<input
+								type="date"
+								className="h-9 rounded-md border border-input bg-background px-2 text-sm"
+								value={filterDraft.values.from}
+								onChange={(e) => filterDraft.set('from', e.target.value)}
+							/>
+						</label>
+						<label className="flex flex-col gap-1 text-xs">
+							Sampai
+							<input
+								type="date"
+								className="h-9 rounded-md border border-input bg-background px-2 text-sm"
+								value={filterDraft.values.to}
+								onChange={(e) => filterDraft.set('to', e.target.value)}
+							/>
+						</label>
+					</FilterSheet>
 					<Button
 						variant="outline"
 						size="sm"

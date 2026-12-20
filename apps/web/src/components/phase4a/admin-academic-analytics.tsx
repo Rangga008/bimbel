@@ -19,6 +19,8 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { FilterSheet } from "@/components/shared/filter-sheet";
+import { useSheetDraft } from "@/lib/use-sheet-draft";
 import { Skeleton } from "@/components/ui/skeleton";
 import { EmptyState } from "@/components/shared/empty-state";
 import { ExportPreviewDialog } from "@/components/shared/export-preview-dialog";
@@ -132,6 +134,14 @@ export function AdminAcademicAnalytics() {
   const [to, setTo] = useState("");
   const [subjectId, setSubjectId] = useState("");
   const [category, setCategory] = useState("");
+  // Draft komposisi filter di dalam sheet — diterapkan saat sheet ditutup.
+  const filterDraft = useSheetDraft(
+    { programId, levelId, groupId, subjectId, category, from, to },
+    (v) => {
+      setProgramId(v.programId); setLevelId(v.levelId); setGroupId(v.groupId);
+      setSubjectId(v.subjectId); setCategory(v.category); setFrom(v.from); setTo(v.to);
+    },
+  );
   const [search, setSearch] = useState("");
   // Pagination daftar ujian: 5/10/20/50/Semua (0 = semua).
   const [pageSize, setPageSize] = useState(10);
@@ -511,18 +521,18 @@ export function AdminAcademicAnalytics() {
   }
 
   const levelOptions =
-    programsQ.data?.find((p) => p.id === programId)?.levels ??
+    programsQ.data?.find((p) => p.id === filterDraft.values.programId)?.levels ??
     programsQ.data?.flatMap((p) => p.levels) ??
     [];
   const groupOptions = (groupsQ.data ?? []).filter(
     (g) =>
-      (!programId || g.programId === programId) &&
-      (!levelId || g.levelId === levelId),
+      (!filterDraft.values.programId || g.programId === filterDraft.values.programId) &&
+      (!filterDraft.values.levelId || g.levelId === filterDraft.values.levelId),
   );
   // Mapel: kalau jenjang dipilih, tampilkan mapel yang diajarkan di jenjang
   // tsb (levelSubjects); kalau belum, seluruh master mapel.
   const subjectOptions = (() => {
-    const lvl = (levelsQ.data ?? []).find((l) => l.id === levelId);
+    const lvl = (levelsQ.data ?? []).find((l) => l.id === filterDraft.values.levelId);
     if (lvl?.levelSubjects?.length) {
       return lvl.levelSubjects
         .map((ls) => ls.subject)
@@ -550,11 +560,11 @@ export function AdminAcademicAnalytics() {
     };
   });
   const academicYear =
-    academicYears.find((a) => a.from === from && a.to === to)?.value ?? "";
+    academicYears.find((a) => a.from === filterDraft.values.from && a.to === filterDraft.values.to)?.value ?? "";
   // Periode bulan aktif bila from = tanggal 1 dan to = hari terakhir bulan itu.
   const month =
-    from && to && from.endsWith("-01") && to === lastDayOfMonth(from.slice(0, 7))
-      ? from.slice(0, 7)
+    filterDraft.values.from && filterDraft.values.to && filterDraft.values.from.endsWith("-01") && filterDraft.values.to === lastDayOfMonth(filterDraft.values.from.slice(0, 7))
+      ? filterDraft.values.from.slice(0, 7)
       : "";
 
   const exams = (data?.examAnalytics ?? []).filter((e) =>
@@ -577,117 +587,116 @@ export function AdminAcademicAnalytics() {
         </p>
       </div>
 
-      <div className="flex flex-wrap items-end gap-3 rounded-xl border p-3">
-        <div className="w-56">
-          <Phase1aSelectField
-            id="an-program"
-            label="Program"
-            value={programId}
-            onChange={(v) => { setProgramId(v); setLevelId(""); setGroupId(""); setSubjectId(""); }}
-            options={(programsQ.data ?? []).map((p) => ({
-              value: p.id,
-              label: p.code ? `${p.code} — ${p.name}` : p.name,
-            }))}
-            placeholder="Semua program"
-          />
-        </div>
-        <div className="w-56">
-          <Phase1aSelectField
-            id="an-level"
-            label="Level"
-            value={levelId}
-            onChange={(v) => { setLevelId(v); setGroupId(""); setSubjectId(""); }}
-            options={levelOptions.map((l) => ({ value: l.id, label: l.name }))}
-            placeholder="Semua level"
-          />
-        </div>
-        <div className="w-56">
-          <Phase1aSelectField
-            id="an-group"
-            label="Kelompok"
-            value={groupId}
-            onChange={setGroupId}
-            options={groupOptions.map((g) => ({
-              value: g.id,
-              label: g.code ? `${g.code} — ${g.name}` : g.name,
-            }))}
-            placeholder="Semua kelompok"
-          />
-        </div>
-        <div className="w-56">
-          <Phase1aSelectField
-            id="an-subject"
-            label="Mapel"
-            value={subjectId}
-            onChange={setSubjectId}
-            options={subjectOptions}
-            placeholder="Semua mapel"
-          />
-        </div>
-        <div className="w-48">
-          <Phase1aSelectField
-            id="an-category"
-            label="Tipe Ujian"
-            value={category}
-            onChange={setCategory}
-            options={categoryOptions(catsQ.data)}
-            placeholder="Semua tipe"
-          />
-        </div>
-        <div className="w-44">
-          <Phase1aSelectField
-            id="an-ay"
-            label="Tahun Ajaran"
-            value={academicYear}
-            onChange={(v) => {
-              const a = academicYears.find((x) => x.value === v);
-              setFrom(a?.from ?? "");
-              setTo(a?.to ?? "");
-            }}
-            options={academicYears.map((a) => ({ value: a.value, label: a.label }))}
-            placeholder="Semua"
-          />
-        </div>
-        <label className="flex flex-col gap-1 text-xs">
-          Periode bulan
-          <Input
-            type="month"
-            className="h-9"
-            value={month}
-            onChange={(e) => {
-              const v = e.target.value; // "YYYY-MM" atau "" saat dibersihkan
-              setFrom(v ? `${v}-01` : "");
-              setTo(v ? lastDayOfMonth(v) : "");
-            }}
-          />
-        </label>
-        <label className="flex flex-col gap-1 text-xs">
-          Dari tanggal
-          <Input type="date" className="h-9" value={from} onChange={(e) => setFrom(e.target.value)} />
-        </label>
-        <label className="flex flex-col gap-1 text-xs">
-          Sampai tanggal
-          <Input type="date" className="h-9" value={to} onChange={(e) => setTo(e.target.value)} />
-        </label>
-        <label className="flex min-w-48 flex-1 flex-col gap-1 text-xs">
-          Cari ujian
-          <Input
-            className="h-9"
-            placeholder="Judul ujian…"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-          />
-        </label>
-        {programId || levelId || groupId || subjectId || category || from || to || search ? (
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={() => { setProgramId(""); setLevelId(""); setGroupId(""); setSubjectId(""); setCategory(""); setFrom(""); setTo(""); setSearch(""); }}
+      {(() => {
+        const resetFilters = () => { filterDraft.reset(); setProgramId(""); setLevelId(""); setGroupId(""); setSubjectId(""); setCategory(""); setFrom(""); setTo(""); };
+        const dateActive = !!(from || to);
+        const activeCount =
+          (programId ? 1 : 0) + (levelId ? 1 : 0) + (groupId ? 1 : 0) +
+          (subjectId ? 1 : 0) + (category ? 1 : 0) + (dateActive ? 1 : 0);
+        const chips = [
+          programId ? { label: `Program: ${(programsQ.data ?? []).find((x) => x.id === programId)?.name ?? '…'}`, onRemove: () => { setProgramId(""); setLevelId(""); setGroupId(""); setSubjectId(""); } } : null,
+          levelId ? { label: `Level: ${levelOptions.find((l) => l.id === levelId)?.name ?? '…'}`, onRemove: () => { setLevelId(""); setGroupId(""); setSubjectId(""); } } : null,
+          groupId ? { label: `Kelompok: ${groupOptions.find((g) => g.id === groupId)?.name ?? '…'}`, onRemove: () => setGroupId("") } : null,
+          subjectId ? { label: `Mapel: ${subjectOptions.find((s) => s.value === subjectId)?.label ?? '…'}`, onRemove: () => setSubjectId("") } : null,
+          category ? { label: `Tipe: ${categoryOptions(catsQ.data).find((c) => c.value === category)?.label ?? category}`, onRemove: () => setCategory("") } : null,
+          dateActive ? { label: `Tanggal: ${from || '…'} — ${to || '…'}`, onRemove: () => { setFrom(""); setTo(""); } } : null,
+        ].filter((c): c is { label: string; onRemove: () => void } => !!c);
+        return (
+          <FilterSheet
+            title="Filter Analisis"
+            activeCount={activeCount}
+            chips={chips}
+            onReset={activeCount ? resetFilters : undefined}
+            onApply={filterDraft.apply}
+            trailing={
+              <Input
+                className="h-9 min-w-44 flex-1 sm:max-w-72"
+                placeholder="Cari judul ujian…"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+              />
+            }
           >
-            Reset
-          </Button>
-        ) : null}
-      </div>
+            <Phase1aSelectField
+              id="an-program"
+              label="Program"
+              value={filterDraft.values.programId}
+              onChange={(v) => filterDraft.setMany({ programId: v, levelId: "", groupId: "", subjectId: "" })}
+              options={(programsQ.data ?? []).map((x) => ({
+                value: x.id,
+                label: x.code ? `${x.code} — ${x.name}` : x.name,
+              }))}
+              placeholder="Semua program"
+            />
+            <Phase1aSelectField
+              id="an-level"
+              label="Level"
+              value={filterDraft.values.levelId}
+              onChange={(v) => filterDraft.setMany({ levelId: v, groupId: "", subjectId: "" })}
+              options={levelOptions.map((l) => ({ value: l.id, label: l.name }))}
+              placeholder="Semua level"
+            />
+            <Phase1aSelectField
+              id="an-group"
+              label="Kelompok"
+              value={filterDraft.values.groupId}
+              onChange={(v) => filterDraft.set('groupId', v)}
+              options={groupOptions.map((g) => ({
+                value: g.id,
+                label: g.code ? `${g.code} — ${g.name}` : g.name,
+              }))}
+              placeholder="Semua kelompok"
+            />
+            <Phase1aSelectField
+              id="an-subject"
+              label="Mapel"
+              value={filterDraft.values.subjectId}
+              onChange={(v) => filterDraft.set('subjectId', v)}
+              options={subjectOptions}
+              placeholder="Semua mapel"
+            />
+            <Phase1aSelectField
+              id="an-category"
+              label="Tipe Ujian"
+              value={filterDraft.values.category}
+              onChange={(v) => filterDraft.set('category', v)}
+              options={categoryOptions(catsQ.data)}
+              placeholder="Semua tipe"
+            />
+            <Phase1aSelectField
+              id="an-ay"
+              label="Tahun Ajaran"
+              value={academicYear}
+              onChange={(v) => {
+                const a = academicYears.find((x) => x.value === v);
+                filterDraft.setMany({ from: a?.from ?? "", to: a?.to ?? "" });
+              }}
+              options={academicYears.map((a) => ({ value: a.value, label: a.label }))}
+              placeholder="Semua"
+            />
+            <label className="flex flex-col gap-1 text-xs">
+              Periode bulan
+              <Input
+                type="month"
+                className="h-9"
+                value={month}
+                onChange={(e) => {
+                  const v = e.target.value;
+                  filterDraft.setMany({ from: v ? `${v}-01` : "", to: v ? lastDayOfMonth(v) : "" });
+                }}
+              />
+            </label>
+            <label className="flex flex-col gap-1 text-xs">
+              Dari tanggal
+              <Input type="date" className="h-9" value={filterDraft.values.from} onChange={(e) => filterDraft.set('from', e.target.value)} />
+            </label>
+            <label className="flex flex-col gap-1 text-xs">
+              Sampai tanggal
+              <Input type="date" className="h-9" value={filterDraft.values.to} onChange={(e) => filterDraft.set('to', e.target.value)} />
+            </label>
+          </FilterSheet>
+        );
+      })()}
 
       {analyticsQ.isLoading ? (
         <Skeleton className="h-40 w-full" />

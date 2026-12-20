@@ -1792,6 +1792,11 @@ td,th{padding:2px 4px;font-size:10px}`,
     }
     const scope = await this.tutorScope.for(actor);
     if (!scope) {
+      // null = bukan tutor ATAU pemegang people.view (akses kurikulum penuh).
+      // Yang kedua tetap staf — jangan ditolak hanya karena scope tutor-nya
+      // sengaja dilepas; ini bug yang sama dengan myStudents untuk akun
+      // multi-peran admin+tutor.
+      if (actor.permissions.includes(PERMISSION_CODES.PEOPLE_VIEW)) return;
       throw new ForbiddenException('Tidak punya akses ke laporan siswa.');
     }
     const member = await this.prisma.groupMember.findFirst({
@@ -1817,18 +1822,25 @@ td,th{padding:2px 4px;font-size:10px}`,
     },
     groupId?: string,
   ) {
+    // null = staff/admin tak dibatasi (bukan "tidak punya akses"!) — tutor
+    // murni dapat scope objek; scope dengan groupIds kosong = tutor tanpa ampunan.
     const scope = await this.tutorScope.for(actor);
-    if (!scope || !scope.groupIds.length) return [];
+    if (scope && !scope.groupIds.length) return [];
     // Filter kelompok opsional — tetap diintersect dengan scope tutor agar
     // tutor tidak bisa mengintip siswa kelompok di luar ampunya.
-    const groupIds = groupId
-      ? scope.groupIds.filter((g) => g === groupId)
-      : scope.groupIds;
-    if (!groupIds.length) return [];
+    let groupIds: string[] | null = null;
+    if (scope) {
+      groupIds = groupId
+        ? scope.groupIds.filter((g) => g === groupId)
+        : scope.groupIds;
+      if (!groupIds.length) return [];
+    } else if (groupId) {
+      groupIds = [groupId];
+    }
     return this.prisma.student.findMany({
       where: {
         isActive: true,
-        groupMembers: { some: { groupId: { in: groupIds } } },
+        ...(groupIds ? { groupMembers: { some: { groupId: { in: groupIds } } } } : {}),
       },
       select: { id: true, user: { select: { name: true } } },
       orderBy: { user: { name: 'asc' } },
@@ -1851,11 +1863,135 @@ td,th{padding:2px 4px;font-size:10px}`,
       },
       orderBy: { exam: { scheduledStartAt: 'asc' } },
     });
+    // Label dibaca dari SEMUA definisi kategori termasuk nonaktif — ujian
+    // lama masih membawa kode kategori yang sudah di-nonaktifkan dan badge-nya
+    // tetap harus tampil sebagai nama, bukan kode mentah.
+    const catDefs = await this.prisma.contentCategoryDef.findMany({
+      select: { code: true, name: true },
+    });
+    const catName = new Map(catDefs.map((c) => [c.code, c.name]));
     const seen = new Map<string, { id: string; title: string; category: string | null; scheduledStartAt: Date }>();
     for (const a of attempts) {
       if (!seen.has(a.exam.id)) seen.set(a.exam.id, a.exam);
     }
-    return [...seen.values()];
+    return [...seen.values()].map((e) => ({
+      ...e,
+      categoryLabel: e.category ? (catName.get(e.category) ?? e.category) : 'Tanpa Tipe',
+    }));
+  }
+
+  /**
+   * Perbandingan dua ujian pilihan pengguna — bebas tipe apa pun (TO SNBT
+   * Maret vs TO SNBT Mei, pre-test vs post-test, dsb). A = pembanding awal,
+   * B = pembanding akhir; delta = B - A per mapel dalam poin persen.
+   * null bila siswa belum submit salah satunya.
+   */
+  private async buildExamComparison(
+    studentId: string,
+    examIdA: string,
+    examIdB: string,
+  ) {
+    // Attempt SUBMITTED terakhir siswa untuk satu ujian (retake -> ambil
+    // yang terbaru), lengkap dengan item+mapel untuk matriks persen.
+    const loadLatest = async (examId: string) =>
+      this.prisma.examAttempt.findFirst({
+        where: { studentId, status: 'SUBMITTED', examId },
+        orderBy: { submittedAt: 'desc' },
+        include: {
+          answers: { select: { questionId: true, score: true } },
+          exam: {
+            select: {
+              id: true,
+              title: true,
+              scheduledStartAt: true,
+              items: {
+                orderBy: { sortOrder: 'asc' as const },
+                select: {
+                  points: true,
+                  questionId: true,
+                  question: {
+                    select: {
+                      subjectId: true,
+                      subject: { select: { id: true, name: true } },
+                    },
+                  },
+                },
+              },
+            },
+          },
+        },
+      });
+    const [pre, post] = await Promise.all([
+      loadLatest(examIdA),
+      loadLatest(examIdB),
+    ]);
+    if (!pre || !post) return null;
+
+    // Kolom = gabungan mapel kedua ujian.
+    const colMap = new Map<string, string>();
+    for (const a of [pre, post]) {
+      for (const item of a.exam.items) {
+        const s = item.question.subject;
+        const key = s?.id ?? 'UMUM';
+        if (!colMap.has(key)) colMap.set(key, s?.name ?? 'Umum');
+      }
+    }
+    const columns = [...colMap.entries()].map(([key, label]) => ({ key, label }));
+    const colKey = (item: { question: { subjectId: string | null } }) =>
+      item.question.subjectId ?? 'UMUM';
+    const preRow = this.learningReportRow(pre, colKey, columns);
+    const postRow = this.learningReportRow(post, colKey, columns);
+
+    const rows = columns.map((c, i) => {
+      const preV = preRow.cells[i];
+      const postV = postRow.cells[i];
+      return {
+        key: c.key,
+        label: c.label,
+        pre: preV,
+        post: postV,
+        delta: preV !== null && postV !== null ? postV - preV : null,
+      };
+    });
+    // Total = agregasi butir soal yang SAMA dengan baris mapel (got/max
+    // seluruh item), BUKAN snapshot attempt.score — snapshot bisa basi
+    // terhadap data jawaban (ujian diedit setelah submit, data lama) dan
+    // membuat total tidak nyambung dengan baris mapel di atasnya. Dengan
+    // sumber yang sama, tabel konsisten secara konstruksi: total = rata-rata
+    // persen mapel terbobot poin.
+    const aggPct = (a: {
+      answers: { questionId: string; score: number }[];
+      exam: { items: { points: number; questionId: string }[] };
+    }) => {
+      const ansScore = new Map(a.answers.map((x) => [x.questionId, x.score]));
+      let got = 0;
+      let max = 0;
+      for (const item of a.exam.items) {
+        max += item.points;
+        got += ansScore.get(item.questionId) ?? 0;
+      }
+      return max > 0 ? (got / max) * 100 : null;
+    };
+    const preTotal = aggPct(pre);
+    const postTotal = aggPct(post);
+    return {
+      preExam: {
+        id: pre.exam.id,
+        title: pre.exam.title,
+        date: pre.exam.scheduledStartAt ?? pre.submittedAt,
+      },
+      postExam: {
+        id: post.exam.id,
+        title: post.exam.title,
+        date: post.exam.scheduledStartAt ?? post.submittedAt,
+      },
+      rows,
+      totals: {
+        pre: preTotal,
+        post: postTotal,
+        delta: preTotal !== null && postTotal !== null ? postTotal - preTotal : null,
+      },
+    };
   }
 
   async getStudentLearningReport(
@@ -1863,6 +1999,7 @@ td,th{padding:2px 4px;font-size:10px}`,
     category: string,
     basicCategory?: string,
     examIds?: string[],
+    compare?: { a: string; b: string },
   ) {
     const student = await this.prisma.student.findUnique({
       where: { id: studentId },
@@ -1910,8 +2047,11 @@ td,th{padding:2px 4px;font-size:10px}`,
         where: {
           studentId,
           status: 'SUBMITTED',
-          // `ids` = ujian yang dipilih user di halaman laporan (subset kategori).
-          exam: { category: cat, ...(ids?.length ? { id: { in: ids } } : {}) },
+          // `ids` = ujian yang dipilih user di halaman laporan — bebas lintas
+          // tipe (rapor): bila ids ada, filter kategori tidak dipakai sama sekali.
+          exam: ids?.length
+            ? { id: { in: ids } }
+            : { category: cat },
         },
         orderBy: { exam: { scheduledStartAt: 'asc' } },
         include: {
@@ -1920,6 +2060,7 @@ td,th{padding:2px 4px;font-size:10px}`,
             select: {
               id: true,
               title: true,
+              category: true,
               scheduledStartAt: true,
               program: { select: { name: true } },
               ...itemInclude,
@@ -1948,7 +2089,7 @@ td,th{padding:2px 4px;font-size:10px}`,
       catDefs.find((c) => c.code === code)?.name ?? code;
 
     const buildSection = async (cat: string, ids?: string[]) => {
-      if (!cat) return null;
+      if (!cat && !ids?.length) return null;
       const attempts = latestPerExam(await loadAttempts(cat, ids));
       // Kolom = gabungan mapel dari semua ujian pada tipe ini.
       const colMap = new Map<string, string>();
@@ -1974,9 +2115,21 @@ td,th{padding:2px 4px;font-size:10px}`,
       const avgTotal = rows.length
         ? rows.reduce((s, r) => s + r.total, 0) / rows.length
         : null;
+      const distinctCats = [
+        ...new Set(
+          attempts
+            .map((a) => a.exam.category)
+            .filter((c): c is string => !!c),
+        ),
+      ];
+      const label = ids?.length
+        ? distinctCats.length === 1
+          ? catLabel(distinctCats[0])
+          : 'Ujian Terpilih'
+        : catLabel(cat);
       return {
         category: cat,
-        categoryLabel: catLabel(cat),
+        categoryLabel: label,
         columns,
         rows,
         averages,
@@ -1989,6 +2142,12 @@ td,th{padding:2px 4px;font-size:10px}`,
     const basic =
       basicCategory && basicCategory !== category
         ? await buildSection(basicCategory)
+        : null;
+    // Perbandingan hanya bila pemanggil memilih 2 ujian eksplisit —
+    // bebas lintas tipe, tidak lagi terkunci kategori pre/post test.
+    const prePost =
+      compare?.a && compare?.b && compare.a !== compare.b
+        ? await this.buildExamComparison(studentId, compare.a, compare.b)
         : null;
 
     return {
@@ -2005,6 +2164,7 @@ td,th{padding:2px 4px;font-size:10px}`,
       },
       main,
       basic,
+      prePost,
     };
   }
 
@@ -2014,9 +2174,10 @@ td,th{padding:2px 4px;font-size:10px}`,
     category: string,
     basicCategory?: string,
     examIds?: string[],
+    compare?: { a: string; b: string },
   ) {
     const studentId = await this.studentIdForUser(userId);
-    return this.getStudentLearningReport(studentId, category, basicCategory, examIds);
+    return this.getStudentLearningReport(studentId, category, basicCategory, examIds, compare);
   }
 
   /** Laporan anak — scope ortu diverifikasi via parentStudents. */
@@ -2026,6 +2187,7 @@ td,th{padding:2px 4px;font-size:10px}`,
     category: string,
     basicCategory?: string,
     examIds?: string[],
+    compare?: { a: string; b: string },
   ) {
     const parent = await this.prisma.parent.findUnique({
       where: { userId: parentUserId },
@@ -2034,7 +2196,7 @@ td,th{padding:2px 4px;font-size:10px}`,
     if (!parent || parent.parentStudents.length === 0) {
       throw new ForbiddenException('Anda tidak memiliki akses ke data anak ini.');
     }
-    return this.getStudentLearningReport(studentId, category, basicCategory, examIds);
+    return this.getStudentLearningReport(studentId, category, basicCategory, examIds, compare);
   }
 
   /**
@@ -2393,6 +2555,44 @@ ${table}
       </svg><div>${legend}<span style="font-size:9px;color:#c00000">— Rata-rata</span></div>`;
     })();
 
+    // Tabel perbandingan pre/post — hanya bila siswa punya keduanya.
+    const prePostSection = (() => {
+      const pp = report.prePost;
+      if (!pp) return '';
+      const fmtD = (v: number | null) =>
+        v === null ? '-' : `${v > 0 ? '+' : ''}${v.toFixed(1).replace('.', ',')}`;
+      const deltaColor = (v: number | null) =>
+        v === null ? '#666' : v > 0 ? '#1a7f37' : v < 0 ? '#c00000' : '#666';
+      const fmtDateShort = (d: Date | string | null) => {
+        if (!d) return '';
+        const dt = new Date(d);
+        return Number.isNaN(dt.getTime())
+          ? ''
+          : dt.toLocaleDateString('id-ID', {
+              day: 'numeric',
+              month: 'long',
+              year: 'numeric',
+            });
+      };
+      const rows = pp.rows
+        .map(
+          (r) =>
+            `<tr><td>${esc(r.label)}</td>` +
+            `<td class="ctr">${fmtNum2(r.pre)}</td>` +
+            `<td class="ctr">${fmtNum2(r.post)}</td>` +
+            `<td class="ctr" style="color:${deltaColor(r.delta)};font-weight:700">${fmtD(r.delta)}</td></tr>`,
+        )
+        .join('');
+      const totalRow =
+        `<tr class="avg"><td><b>Total (nilai ujian)</b></td>` +
+        `<td class="ctr"><b>${fmtNum2(pp.totals.pre)}</b></td>` +
+        `<td class="ctr"><b>${fmtNum2(pp.totals.post)}</b></td>` +
+        `<td class="ctr" style="color:${deltaColor(pp.totals.delta)}"><b>${fmtD(pp.totals.delta)}</b></td></tr>`;
+      return `<div class="sect" style="background:#dbe7f5">PERBANDINGAN HASIL UJIAN</div>
+<p style="font-size:11px;color:#444;margin:4px 0">Ujian awal: <b>${esc(pp.preExam.title)}</b> (${esc(fmtDateShort(pp.preExam.date))}). Ujian akhir: <b>${esc(pp.postExam.title)}</b> (${esc(fmtDateShort(pp.postExam.date))}). Angka dalam persen; perubahan = akhir - awal dalam poin persen.</p>
+<table><tr><th>Mapel</th><th class="ctr">Ujian Awal</th><th class="ctr">Ujian Akhir</th><th class="ctr">Perubahan</th></tr>${rows}${totalRow}</table>`;
+    })();
+
     const dateStr = fmtDateId(new Date());
     const baseTag = appUrl ? `<base href="${esc(`${appUrl}/`)}">` : '';
     return `<!doctype html><html><head><meta charset="utf-8">${baseTag}<title>Laporan Hasil Belajar — ${esc(st.name)}</title><style>
@@ -2442,9 +2642,10 @@ tr.avg td{background:#cfe3f3}
 </tr><tr><td>Sekolah</td><td>: ${esc(st.school ?? '-')}</td></tr>
 <tr><td>Pil. 1</td><td>: ${esc(st.majorChoice1 ?? '-')}</td></tr>
 <tr><td>Pil. 2</td><td>: ${esc(st.majorChoice2 ?? '-')}</td></tr></table>
-<div class="sect">PERKEMBANGAN NILAI ${esc((report.main?.categoryLabel ?? 'TRY OUT').toUpperCase())} SISWA</div>
+<div class="sect">PERKEMBANGAN NILAI${report.main?.categoryLabel && report.main.categoryLabel !== 'Ujian Terpilih' ? ` ${esc(report.main.categoryLabel.toUpperCase())}` : ''} SISWA</div>
 ${report.basic && report.basic.rows.length ? `<div class="sect" style="background:#e2efda">TES KEMAMPUAN DASAR — ${esc(report.basic.categoryLabel.toUpperCase())}</div>${sectionTable(report.basic, false)}` : ''}
-${report.main && report.main.rows.length ? sectionTable(report.main) : '<p><i>Belum ada ujian bertipe ini yang sudah dinilai.</i></p>'}
+${report.main && report.main.rows.length ? sectionTable(report.main) : '<p><i>Belum ada ujian terpilih yang sudah dinilai.</i></p>'}
+${prePostSection}
 <div class="footgrid">
   <div>${chart}</div>
   <div class="sig">

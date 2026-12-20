@@ -22,6 +22,8 @@ import { ComboboxField } from '@/components/shared/combobox-field';
 import { CurrencyInput } from '@/components/shared/currency-input';
 import { Phase1aSelectField } from '@/components/phase1a/phase1a-form-dialog';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { FilterSheet } from '@/components/shared/filter-sheet';
+import { useSheetDraft } from '@/lib/use-sheet-draft';
 
 function err(e: unknown, fb: string) {
   return e instanceof ApiError ? e.message : fb;
@@ -75,6 +77,11 @@ export function InvoicesManager({ canManage }: { canManage: boolean }) {
   const [status, setStatus] = useState('');
   const [filterProgramId, setFilterProgramId] = useState('');
   const [filterLevelId, setFilterLevelId] = useState('');
+  // Draft komposisi filter di dalam sheet — diterapkan saat sheet ditutup.
+  const filterDraft = useSheetDraft(
+    { filterProgramId, filterLevelId },
+    (v) => { setFilterProgramId(v.filterProgramId); setFilterLevelId(v.filterLevelId); setPage(0); },
+  );
   const [open, setOpen] = useState(false);
   const [createMode, setCreateMode] = useState<'manual' | 'paket'>('paket');
   const [studentId, setStudentId] = useState('');
@@ -314,24 +321,37 @@ export function InvoicesManager({ canManage }: { canManage: boolean }) {
             </button>
           ))}
         </div>
-        <div className="w-full sm:w-56">
+        <FilterSheet
+          title="Filter Invoice"
+          activeCount={[filterProgramId, filterLevelId].filter(Boolean).length}
+          chips={[
+            ...(filterProgramId
+              ? [{ label: `Program: ${(programsQ.data ?? []).find((x) => x.id === filterProgramId)?.name ?? 'terpilih'}`, onRemove: () => { setFilterProgramId(''); setFilterLevelId(''); setPage(0); } }]
+              : []),
+            ...(filterLevelId
+              ? [{ label: 'Jenjang terpilih', onRemove: () => { setFilterLevelId(''); setPage(0); } }]
+              : []),
+          ]}
+          onReset={() => { filterDraft.reset(); setFilterProgramId(''); setFilterLevelId(''); setPage(0); }}
+          onApply={filterDraft.apply}
+        >
           <ComboboxField
             id="inv-filter-program"
-            value={filterProgramId}
-            onChange={(v) => { setFilterProgramId(v); setFilterLevelId(''); setPage(0); }}
+            label="Program"
+            value={filterDraft.values.filterProgramId}
+            onChange={(v) => filterDraft.setMany({ filterProgramId: v, filterLevelId: '' })}
             options={(programsQ.data ?? []).map((p) => ({ value: p.id, label: `${p.name} (${p.code})` }))}
             placeholder="- Semua program -"
           />
-        </div>
-        <div className="w-full sm:w-48">
           <ComboboxField
             id="inv-filter-level"
-            value={filterLevelId}
-            onChange={(v) => { setFilterLevelId(v); setPage(0); }}
-            options={(programsQ.data?.find((p) => p.id === filterProgramId)?.levels ?? []).map((l) => ({ value: l.id, label: l.name }))}
+            label="Jenjang"
+            value={filterDraft.values.filterLevelId}
+            onChange={(v) => filterDraft.set('filterLevelId', v)}
+            options={(programsQ.data?.find((p) => p.id === filterDraft.values.filterProgramId)?.levels ?? []).map((l) => ({ value: l.id, label: l.name }))}
             placeholder="- Semua level -"
           />
-        </div>
+        </FilterSheet>
       </div>
 
       {listQ.isLoading ? <SkeletonCards /> : null}

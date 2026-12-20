@@ -7,7 +7,7 @@ import { ParentPayments } from "@/components/phase2b/parent-payments";
 import { ParentPerformancePage } from "@/components/phase4a/parent-performance-page";
 import { LearningReportPage } from "@/components/shared/learning-report-page";
 import { ParentRankingPage } from "@/components/phase4b/parent-ranking";
-import { FeedbackForm } from "@/components/feedback/feedback-form";
+import { WriterFeedbackTabs } from "@/components/feedback/feedback-tabs";
 import { ProgramCatalog } from "@/components/shared/program-catalog";
 import { ProfilePage } from "@/components/shared/profile-page";
 import { SkeletonPage } from "@/components/skeleton-page";
@@ -33,7 +33,7 @@ export default async function OrangTuaMenuPage({
 			/>
 		);
 	if (slug === "kehadiran") return <ParentAttendanceView />;
-	if (slug === "feedback") return <FeedbackForm />;
+	if (slug === "feedback") return <WriterFeedbackTabs />;
 	if (slug === "program") return <ProgramCatalog />;
 	if (slug === "performa-anak") return <ParentPerformancePage />;
 	if (slug === "ranking") return <ParentRankingPage />;

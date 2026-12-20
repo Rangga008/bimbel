@@ -15,6 +15,8 @@ import { ExportPreviewDialog } from "@/components/shared/export-preview-dialog";
 import { Phase1aSelectField } from "@/components/phase1a/phase1a-form-dialog";
 import { useAuthStore } from "@/stores/auth-store";
 import { LearningReportPage } from "@/components/shared/learning-report-page";
+import { FilterSheet } from "@/components/shared/filter-sheet";
+import { useSheetDraft } from "@/lib/use-sheet-draft";
 import type {
 	ReportDoc,
 	ReportKind,
@@ -311,6 +313,10 @@ export function AdvancedReportsManager() {
 		channel: "",
 		search: "",
 	});
+	// Draft komposisi filter di dalam sheet — diterapkan saat sheet ditutup,
+	// sehingga query laporan berat tidak ikut menyala di tiap pilihan.
+	const filterDraft = useSheetDraft(filters, (v) => setFilters(v));
+
 	// Rentang bulan (mis. tahun ajaran Jul 2025–Jun 2026, 1–2 semester) —
 	// diterjemahkan ke filters.from/to (tanggal 1 s.d. akhir bulan).
 	const [monthFrom, setMonthFrom] = useState("");
@@ -318,20 +324,18 @@ export function AdvancedReportsManager() {
 	const applyMonthRange = (from: string, to: string) => {
 		setMonthFrom(from);
 		setMonthTo(to);
-		setFilters((f) => {
-			const next = { ...f, period: "" };
-			if (from) next.from = `${from}-01`;
-			if (to) {
-				const [y, m] = to.split("-").map((s) => parseInt(s, 10));
-				const lastDay = new Date(y, m, 0).getDate();
-				next.to = `${to}-${String(lastDay).padStart(2, "0")}`;
-			}
-			if (!from && !to) {
-				next.from = "";
-				next.to = "";
-			}
-			return next;
-		});
+		const next: Partial<ActiveFilters> = { period: "" };
+		if (from) next.from = `${from}-01`;
+		if (to) {
+			const [y, m] = to.split("-").map((s) => parseInt(s, 10));
+			const lastDay = new Date(y, m, 0).getDate();
+			next.to = `${to}-${String(lastDay).padStart(2, "0")}`;
+		}
+		if (!from && !to) {
+			next.from = "";
+			next.to = "";
+		}
+		filterDraft.setMany(next);
 	};
 	const [snapshotTitle, setSnapshotTitle] = useState("");
 	const [pendingExport, setPendingExport] = useState<"xlsx" | "csv" | null>(null);
@@ -427,8 +431,8 @@ export function AdvancedReportsManager() {
 	};
 
 	const levelOptions =
-		(filters.programId
-			? programsQ.data?.find((p) => p.id === filters.programId)?.levels
+		(filterDraft.values.programId
+			? programsQ.data?.find((p) => p.id === filterDraft.values.programId)?.levels
 			: programsQ.data?.flatMap((p) => p.levels)) ?? [];
 
 	// Export mengikuti filter aktif — Excel/CSV terunduh, "PDF" berupa HTML
@@ -475,8 +479,8 @@ export function AdvancedReportsManager() {
 	};
 	const groupOptions = (groupsQ.data ?? []).filter(
 		(g) =>
-			(!filters.programId || g.programId === filters.programId) &&
-			(!filters.levelId || g.levelId === filters.levelId),
+			(!filterDraft.values.programId || g.programId === filterDraft.values.programId) &&
+			(!filterDraft.values.levelId || g.levelId === filterDraft.values.levelId),
 	);
 
 	const groupedKinds = DOMAIN_ORDER.map((domain) => ({
@@ -536,191 +540,208 @@ export function AdvancedReportsManager() {
 						))}
 					</div>
 					<div className="flex flex-wrap items-end gap-2">
-						<label className="flex flex-col gap-1 text-xs">
-							Periode (1 bulan)
-							<input
-								type="month"
-								className={inputCls}
-								value={filters.period}
-								onChange={(e) => {
-									if (e.target.value) {
-										setMonthFrom("");
-										setMonthTo("");
-									}
-									setFilters({
-										...filters,
-										period: e.target.value,
-										// Period menang atas from/to di backend.
-										...(e.target.value ? { from: "", to: "" } : {}),
-									});
-								}}
-							/>
-						</label>
-						<label className="flex flex-col gap-1 text-xs">
-							Dari bulan
-							<input
-								type="month"
-								className={inputCls}
-								value={monthFrom}
-								onChange={(e) => applyMonthRange(e.target.value, monthTo)}
-							/>
-						</label>
-						<label className="flex flex-col gap-1 text-xs">
-							Sampai bulan
-							<input
-								type="month"
-								className={inputCls}
-								value={monthTo}
-								onChange={(e) => applyMonthRange(monthFrom, e.target.value)}
-							/>
-						</label>
-						<label className="flex flex-col gap-1 text-xs">
-							Dari tanggal
-							<input
-								type="date"
-								className={inputCls}
-								value={filters.from}
-								onChange={(e) => {
-									if (e.target.value) {
-										setMonthFrom("");
-										setMonthTo("");
-									}
-									setFilters({
-										...filters,
-										from: e.target.value,
-										...(e.target.value ? { period: "" } : {}),
-									});
-								}}
-							/>
-						</label>
-						<label className="flex flex-col gap-1 text-xs">
-							Sampai tanggal
-							<input
-								type="date"
-								className={inputCls}
-								value={filters.to}
-								onChange={(e) => {
-									if (e.target.value) {
-										setMonthFrom("");
-										setMonthTo("");
-									}
-									setFilters({
-										...filters,
-										to: e.target.value,
-										...(e.target.value ? { period: "" } : {}),
-									});
-								}}
-							/>
-						</label>
-						<div className="w-52">
-							<Phase1aSelectField
-								id="rf-program"
-								label="Program"
-							value={filters.programId}
-							onChange={(v) =>
+												<FilterSheet
+							title="Filter Laporan"
+							activeCount={[
+								...(filters.period && filters.period !== new Date().toISOString().slice(0, 7) ? ['1'] : []),
+								filters.from, filters.to, filters.programId, filters.levelId, filters.groupId,
+								filters.studentId, filters.tutorId, filters.status, filters.channel, filters.search,
+							].filter(Boolean).length}
+							onReset={() => {
+								filterDraft.reset();
+								setMonthFrom('');
+								setMonthTo('');
 								setFilters({
-									...filters,
-									programId: v,
-									levelId: "",
-									groupId: "",
-								})
-							}
-							options={(programsQ.data ?? []).map((p) => ({
-								value: p.id,
-								label: p.code ? `${p.code} — ${p.name}` : p.name,
-							}))}
-							placeholder="Semua program"
-							/>
-						</div>
-						<div className="w-44">
-							<Phase1aSelectField
-								id="rf-level"
-								label="Level"
-							value={filters.levelId}
-							onChange={(v) =>
-								setFilters({ ...filters, levelId: v, groupId: "" })
-							}
-							options={levelOptions.map((l) => ({
-								value: l.id,
-								label: l.name,
-							}))}
-							placeholder="Semua level"
-							/>
-						</div>
-						<div className="w-48">
-							<Phase1aSelectField
-								id="rf-group"
-								label="Kelompok"
-							value={filters.groupId}
-							onChange={(v) => setFilters({ ...filters, groupId: v })}
-							options={groupOptions.map((g) => ({
-								value: g.id,
-								label: g.code ? `${g.code} — ${g.name}` : g.name,
-							}))}
-							placeholder="Semua kelompok"
-							/>
-						</div>
-						<div className="w-48">
-							<Phase1aSelectField
-								id="rf-student"
-								label="Siswa"
-							value={filters.studentId}
-							onChange={(v) => setFilters({ ...filters, studentId: v })}
-							options={(studentsQ.data ?? []).map((s) => ({
-								value: s.id,
-								label: s.user.name,
-								imageUrl: s.user.avatarUrl,
-							}))}
-							placeholder="Semua siswa"
-							/>
-						</div>
-						<div className="w-48">
-							<Phase1aSelectField
-								id="rf-tutor"
-								label="Tutor"
-							value={filters.tutorId}
-							onChange={(v) => setFilters({ ...filters, tutorId: v })}
-							options={(tutorsQ.data ?? []).map((t) => ({
-								value: t.id,
-								label: t.user.name,
-								imageUrl: t.user.avatarUrl,
-							}))}
-							placeholder="Semua tutor"
-							/>
-						</div>
-						<div className="w-52">
-							<Phase1aSelectField
-								id="rf-status"
-								label="Status"
-							value={filters.status}
-							onChange={(v) => setFilters({ ...filters, status: v })}
-							options={statusOptions}
-							placeholder="Semua status"
-							/>
-						</div>
-						{isFinanceDomain ? (
-							<div className="w-44">
+									period: new Date().toISOString().slice(0, 7),
+									from: '', to: '', programId: '', levelId: '', groupId: '',
+									studentId: '', tutorId: '', status: '', channel: '', search: '',
+								});
+							}}
+							onApply={filterDraft.apply}
+						>
+	<label className="flex flex-col gap-1 text-xs">
+								Periode (1 bulan)
+								<input
+									type="month"
+									className={inputCls}
+									value={filterDraft.values.period}
+									onChange={(e) => {
+										if (e.target.value) {
+											setMonthFrom("");
+											setMonthTo("");
+										}
+										filterDraft.setMany({
+											period: e.target.value,
+											// Period menang atas from/to di backend.
+											...(e.target.value ? { from: "", to: "" } : {}),
+										});
+									}}
+								/>
+							</label>
+							<label className="flex flex-col gap-1 text-xs">
+								Dari bulan
+								<input
+									type="month"
+									className={inputCls}
+									value={monthFrom}
+									onChange={(e) => applyMonthRange(e.target.value, monthTo)}
+								/>
+							</label>
+							<label className="flex flex-col gap-1 text-xs">
+								Sampai bulan
+								<input
+									type="month"
+									className={inputCls}
+									value={monthTo}
+									onChange={(e) => applyMonthRange(monthFrom, e.target.value)}
+								/>
+							</label>
+							<label className="flex flex-col gap-1 text-xs">
+								Dari tanggal
+								<input
+									type="date"
+									className={inputCls}
+									value={filterDraft.values.from}
+									onChange={(e) => {
+										if (e.target.value) {
+											setMonthFrom("");
+											setMonthTo("");
+										}
+										filterDraft.setMany({
+											from: e.target.value,
+											...(e.target.value ? { period: "" } : {}),
+										});
+									}}
+								/>
+							</label>
+							<label className="flex flex-col gap-1 text-xs">
+								Sampai tanggal
+								<input
+									type="date"
+									className={inputCls}
+									value={filterDraft.values.to}
+									onChange={(e) => {
+										if (e.target.value) {
+											setMonthFrom("");
+											setMonthTo("");
+										}
+										filterDraft.setMany({
+											to: e.target.value,
+											...(e.target.value ? { period: "" } : {}),
+										});
+									}}
+								/>
+							</label>
+							<div className="w-52">
 								<Phase1aSelectField
-									id="rf-channel"
-									label="Channel"
-								value={filters.channel}
-								onChange={(v) => setFilters({ ...filters, channel: v })}
-								options={CHANNEL_OPTIONS}
-								placeholder="Semua channel"
+									id="rf-program"
+									label="Program"
+								value={filterDraft.values.programId}
+								onChange={(v) =>
+									filterDraft.setMany({
+										programId: v,
+										levelId: "",
+										groupId: "",
+									})
+								}
+								options={(programsQ.data ?? []).map((p) => ({
+									value: p.id,
+									label: p.code ? `${p.code} — ${p.name}` : p.name,
+								}))}
+								placeholder="Semua program"
 								/>
 							</div>
-						) : null}
-						<label className="flex flex-col gap-1 text-xs">
-							Pencarian
-							<input
-								className={inputCls}
-								placeholder="opsional"
-								value={filters.search}
-								onChange={(e) =>
-									setFilters({ ...filters, search: e.target.value })
+							<div className="w-44">
+								<Phase1aSelectField
+									id="rf-level"
+									label="Level"
+								value={filterDraft.values.levelId}
+								onChange={(v) =>
+									filterDraft.setMany({ levelId: v, groupId: "" })
 								}
-							/>
-						</label>
+								options={levelOptions.map((l) => ({
+									value: l.id,
+									label: l.name,
+								}))}
+								placeholder="Semua level"
+								/>
+							</div>
+							<div className="w-48">
+								<Phase1aSelectField
+									id="rf-group"
+									label="Kelompok"
+								value={filterDraft.values.groupId}
+								onChange={(v) => filterDraft.set('groupId', v)}
+								options={groupOptions.map((g) => ({
+									value: g.id,
+									label: g.code ? `${g.code} — ${g.name}` : g.name,
+								}))}
+								placeholder="Semua kelompok"
+								/>
+							</div>
+							<div className="w-48">
+								<Phase1aSelectField
+									id="rf-student"
+									label="Siswa"
+								value={filterDraft.values.studentId}
+								onChange={(v) => filterDraft.set('studentId', v)}
+								options={(studentsQ.data ?? []).map((s) => ({
+									value: s.id,
+									label: s.user.name,
+									imageUrl: s.user.avatarUrl,
+								}))}
+								placeholder="Semua siswa"
+								/>
+							</div>
+							<div className="w-48">
+								<Phase1aSelectField
+									id="rf-tutor"
+									label="Tutor"
+								value={filterDraft.values.tutorId}
+								onChange={(v) => filterDraft.set('tutorId', v)}
+								options={(tutorsQ.data ?? []).map((t) => ({
+									value: t.id,
+									label: t.user.name,
+									imageUrl: t.user.avatarUrl,
+								}))}
+								placeholder="Semua tutor"
+								/>
+							</div>
+							<div className="w-52">
+								<Phase1aSelectField
+									id="rf-status"
+									label="Status"
+								value={filterDraft.values.status}
+								onChange={(v) => filterDraft.set('status', v)}
+								options={statusOptions}
+								placeholder="Semua status"
+								/>
+							</div>
+							{isFinanceDomain ? (
+								<div className="w-44">
+									<Phase1aSelectField
+										id="rf-channel"
+										label="Channel"
+									value={filterDraft.values.channel}
+									onChange={(v) => filterDraft.set('channel', v)}
+									options={CHANNEL_OPTIONS}
+									placeholder="Semua channel"
+									/>
+								</div>
+							) : null}
+							<label className="flex flex-col gap-1 text-xs">
+								Pencarian
+								<input
+									className={inputCls}
+									placeholder="opsional"
+									value={filterDraft.values.search}
+									onChange={(e) =>
+										filterDraft.set('search', e.target.value)
+									}
+								/>
+							</label>
+						
+						</FilterSheet>
 						<div className="ml-auto flex items-end gap-1.5">
 							<Button
 								size="sm"

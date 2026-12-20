@@ -16,6 +16,7 @@ import { apiFetch, ApiError, resolveAssetUrl } from '@/lib/api-client';
 import { ConfirmDialog } from '@/components/shared/confirm-dialog';
 import type { LatsolQuestionPlay, LatsolFeedback, LatsolAttemptDetail, LatsolAttemptItem } from '@/lib/phase3b-types';
 import { MathContent } from '@/components/shared/math-content';
+import { ZoomableImage } from '@/components/shared/zoomable-image';
 import { QuestionNumberMap, NumberMapLegend } from '@/components/shared/question-number-map';
 import type { NumberMapState } from '@/components/shared/question-number-map';
 import { LatsolResultView } from './latsol-result';
@@ -313,7 +314,7 @@ export function LatsolPlayer({ packageId, onBack }: { packageId: string; onBack:
       </CardHeader>
       <CardContent className="flex flex-col gap-4">
         {current.question.imageUrl && (
-          <img
+          <ZoomableImage
             src={resolveAssetUrl(current.question.imageUrl)}
             alt="Gambar soal"
             className="max-w-full max-h-64 w-auto rounded-lg border object-contain"
@@ -325,7 +326,7 @@ export function LatsolPlayer({ packageId, onBack }: { packageId: string; onBack:
             {current.question.stimulus && <MathContent text={current.question.stimulus} />}
             {current.question.stimulusImageUrl && (
               // eslint-disable-next-line @next/next/no-img-element
-              <img
+              <ZoomableImage
                 src={resolveAssetUrl(current.question.stimulusImageUrl)}
                 alt="Gambar bacaan"
                 className="max-w-full max-h-64 w-auto rounded border object-contain"
@@ -347,7 +348,7 @@ export function LatsolPlayer({ packageId, onBack }: { packageId: string; onBack:
                 <RadioGroupItem value={opt.id} id={`opt-${opt.id}`} className="mt-0.5" />
                 <Label htmlFor={`opt-${opt.id}`} className="flex flex-1 cursor-pointer items-start gap-2 font-normal">
                   {opt.imageUrl && (
-                    <img src={resolveAssetUrl(opt.imageUrl)} alt="Gambar opsi" className="max-w-full max-h-20 w-auto rounded border object-contain" />
+                    <ZoomableImage src={resolveAssetUrl(opt.imageUrl)} alt="Gambar opsi" className="max-w-full max-h-20 w-auto rounded border object-contain" />
                   )}
                   <MathContent text={opt.content} />
                 </Label>
@@ -386,7 +387,7 @@ export function LatsolPlayer({ packageId, onBack }: { packageId: string; onBack:
                     <span className="mt-0.5 w-6 shrink-0 text-sm font-medium text-muted-foreground">{oi + 1}.</span>
                     <div className="flex-1 min-w-0">
                       {opt.imageUrl && (
-                        <img src={resolveAssetUrl(opt.imageUrl)} alt="Gambar pernyataan" className="max-w-full mb-1 max-h-20 w-auto rounded border object-contain" />
+                        <ZoomableImage src={resolveAssetUrl(opt.imageUrl)} alt="Gambar pernyataan" className="max-w-full mb-1 max-h-20 w-auto rounded border object-contain" />
                       )}
                       <MathContent text={opt.content} />
                     </div>
@@ -433,7 +434,7 @@ export function LatsolPlayer({ packageId, onBack }: { packageId: string; onBack:
                 />
                 <Label htmlFor={`opt-${opt.id}`} className="flex flex-1 cursor-pointer items-start gap-2 font-normal">
                   {opt.imageUrl && (
-                    <img src={resolveAssetUrl(opt.imageUrl)} alt="Gambar opsi" className="max-w-full max-h-20 w-auto rounded border object-contain" />
+                    <ZoomableImage src={resolveAssetUrl(opt.imageUrl)} alt="Gambar opsi" className="max-w-full max-h-20 w-auto rounded border object-contain" />
                   )}
                   <MathContent text={opt.content} />
                 </Label>
@@ -489,7 +490,7 @@ export function LatsolPlayer({ packageId, onBack }: { packageId: string; onBack:
                       )}
                       {feedback.question.explanationImageUrl && (
                         // eslint-disable-next-line @next/next/no-img-element
-                        <img
+                        <ZoomableImage
                           src={resolveAssetUrl(feedback.question.explanationImageUrl)}
                           alt="Gambar pembahasan"
                           className="mt-2 max-h-64 rounded-md border object-contain"

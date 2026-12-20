@@ -9,7 +9,7 @@ import { PERMISSION_CODES } from '../rbac/permissions.constants';
 import { AuditService } from '../../common/audit/audit.service';
 import { RefundsService } from './refunds.service';
 import { NotificationEventsService } from '../notifications/notification-events.service';
-import { CreateRefundDto, ManualLedgerEntryDto, SetArReminderDto } from './dto/refund.dto';
+import { CreateRefundDto, CreateTransactionCategoryDto, ManualLedgerEntryDto, SetArReminderDto, UpdateTransactionCategoryDto } from './dto/refund.dto';
 
 function ctx(req: Request) {
   return { ipAddress: req.ip, userAgent: req.headers['user-agent'] };
@@ -205,6 +205,78 @@ export class RefundsController {
     @Query('to') to?: string,
   ) {
     return this.refunds.ledgerSummary({ accountId, from, to });
+  }
+
+  // ===== Tipe pemasukan/pengeluaran transaksi harian =====
+
+  /** Daftar tipe — picker memakai default (aktif saja); ?all=1 untuk manajemen. */
+  @Get('transaction-categories')
+  @RequirePermissions(PERMISSION_CODES.LEDGER_VIEW)
+  listTransactionCategories(
+    @Query('direction') direction?: string,
+    @Query('all') all?: string,
+  ) {
+    return this.refunds.listTransactionCategories({
+      direction: direction === 'IN' || direction === 'OUT' ? direction : undefined,
+      includeInactive: all === '1',
+    });
+  }
+
+  @Post('transaction-categories')
+  @RequirePermissions(PERMISSION_CODES.EXPENSE_MANAGE)
+  async createTransactionCategory(
+    @Body() dto: CreateTransactionCategoryDto,
+    @CurrentUser() actor: AuthenticatedUser,
+    @Req() req: Request,
+  ) {
+    const created = await this.refunds.createTransactionCategory(dto);
+    await this.audit.log({
+      actorId: actor.id,
+      action: 'TRANSACTION_CATEGORY_CREATED',
+      entity: 'TransactionCategoryDef',
+      entityId: created.id,
+      newData: { name: dto.name, direction: dto.direction },
+      ...ctx(req),
+    });
+    return created;
+  }
+
+  @Patch('transaction-categories/:id')
+  @RequirePermissions(PERMISSION_CODES.EXPENSE_MANAGE)
+  async updateTransactionCategory(
+    @Param('id') id: string,
+    @Body() dto: UpdateTransactionCategoryDto,
+    @CurrentUser() actor: AuthenticatedUser,
+    @Req() req: Request,
+  ) {
+    const updated = await this.refunds.updateTransactionCategory(id, dto);
+    await this.audit.log({
+      actorId: actor.id,
+      action: 'TRANSACTION_CATEGORY_UPDATED',
+      entity: 'TransactionCategoryDef',
+      entityId: id,
+      newData: dto as unknown as Record<string, unknown>,
+      ...ctx(req),
+    });
+    return updated;
+  }
+
+  @Delete('transaction-categories/:id')
+  @RequirePermissions(PERMISSION_CODES.EXPENSE_MANAGE)
+  async deleteTransactionCategory(
+    @Param('id') id: string,
+    @CurrentUser() actor: AuthenticatedUser,
+    @Req() req: Request,
+  ) {
+    const result = await this.refunds.deleteTransactionCategory(id);
+    await this.audit.log({
+      actorId: actor.id,
+      action: 'TRANSACTION_CATEGORY_DELETED',
+      entity: 'TransactionCategoryDef',
+      entityId: id,
+      ...ctx(req),
+    });
+    return result;
   }
 
   /**

@@ -22,6 +22,8 @@ import { ComboboxField } from '@/components/shared/combobox-field';
 import { apiFetch, ApiError } from '@/lib/api-client';
 import type { LevelItem, MasterItem, ProgramItem } from '@/lib/phase1a-types';
 import { Phase1aSelectField } from '@/components/phase1a/phase1a-form-dialog';
+import { FilterSheet } from '@/components/shared/filter-sheet';
+import { useSheetDraft } from '@/lib/use-sheet-draft';
 
 function err(e: unknown, fb: string) {
   return e instanceof ApiError ? e.message : fb;
@@ -67,6 +69,11 @@ export function LevelsManager({ canManage }: { canManage: boolean }) {
   const [programFilter, setProgramFilter] = useState('');
   const [gradeFilter, setGradeFilter] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
+  // Draft komposisi filter di dalam sheet — diterapkan saat sheet ditutup.
+  const filterDraft = useSheetDraft(
+    { programFilter, gradeFilter, statusFilter },
+    (v) => { setProgramFilter(v.programFilter); setGradeFilter(v.gradeFilter); setStatusFilter(v.statusFilter); },
+  );
   const [search, setSearch] = useState('');
   const [dialogOpen, setDialogOpen] = useState(false);
   const [editingLevel, setEditingLevel] = useState<LevelItem | null>(null);
@@ -185,51 +192,60 @@ export function LevelsManager({ canManage }: { canManage: boolean }) {
         </p>
       </div>
       <div className="flex flex-wrap items-end gap-3">
-        <div className="w-full sm:w-52">
+        <FilterSheet
+          title="Filter Level"
+          activeCount={[programFilter, gradeFilter, statusFilter].filter(Boolean).length}
+          chips={[
+            ...(programFilter
+              ? [{ label: `Program: ${programsQ.data?.find((x) => x.id === programFilter)?.name ?? 'terpilih'}`, onRemove: () => setProgramFilter('') }]
+              : []),
+            ...(gradeFilter
+              ? [{ label: `Kelas: ${gradeLevelsQ.data?.find((x) => x.id === gradeFilter)?.code ?? 'terpilih'}`, onRemove: () => setGradeFilter('') }]
+              : []),
+            ...(statusFilter
+              ? [{ label: statusFilter === 'aktif' ? 'Aktif' : 'Non-aktif', onRemove: () => setStatusFilter('') }]
+              : []),
+          ]}
+          onReset={() => { filterDraft.reset(); setProgramFilter(''); setGradeFilter(''); setStatusFilter(''); }}
+          onApply={filterDraft.apply}
+        >
           <ComboboxField
             id="lvl-program-filter"
             label="Program"
-            value={programFilter}
-            onChange={setProgramFilter}
+            value={filterDraft.values.programFilter}
+            onChange={(v) => filterDraft.set('programFilter', v)}
             options={programsQ.data?.map((p) => ({ value: p.id, label: p.name })) || []}
             placeholder="Semua program"
           />
-        </div>
-        <div className="w-full sm:w-52">
           <ComboboxField
             id="lvl-grade-filter"
             label="Level Kelas"
-            value={gradeFilter}
-            onChange={setGradeFilter}
+            value={filterDraft.values.gradeFilter}
+            onChange={(v) => filterDraft.set('gradeFilter', v)}
             options={(gradeLevelsQ.data ?? []).map((g) => ({ value: g.id, label: `${g.code} — ${g.name}` }))}
             placeholder="Semua level kelas"
           />
-        </div>
-        <div className="w-full sm:w-40">
           <Phase1aSelectField
             id="lvl-status-filter"
             label="Status"
-            value={statusFilter}
-            onChange={setStatusFilter}
+            value={filterDraft.values.statusFilter}
+            onChange={(v) => filterDraft.set('statusFilter', v)}
             options={[
               { value: 'aktif', label: 'Aktif' },
               { value: 'nonaktif', label: 'Non-aktif' },
             ]}
             placeholder="Semua status"
           />
-        </div>
-        <div className="grid w-full gap-1.5 sm:w-56">
-          <Label htmlFor="lvl-search">Cari</Label>
-          <div className="relative">
-            <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" />
-            <Input
-              id="lvl-search"
-              placeholder="Cari nama level/program/mapel..."
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              className="pl-9"
-            />
-          </div>
+        </FilterSheet>
+        <div className="relative w-full sm:w-56">
+          <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" />
+          <Input
+            id="lvl-search"
+            placeholder="Cari nama level/program/mapel..."
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            className="pl-9"
+          />
         </div>
         {canManage && (
           <Button className="w-full sm:w-auto" onClick={openCreate}>

@@ -288,6 +288,7 @@ export class RefundsService {
     amount: number;
     description: string;
     occurredAt?: string;
+    categoryId?: string;
   }) {
     const account = await this.prisma.financialAccount.findUnique({
       where: { id: dto.accountId },
@@ -302,6 +303,21 @@ export class RefundsService {
     const occurredAt = dto.occurredAt ? new Date(dto.occurredAt) : new Date();
     if (Number.isNaN(occurredAt.getTime()))
       throw new BadRequestException('Tanggal transaksi tidak valid.');
+    // Tipe opsional — bila diisi harus ada, aktif, dan searah dengan transaksi.
+    if (dto.categoryId) {
+      const cat = await this.prisma.transactionCategoryDef.findUnique({
+        where: { id: dto.categoryId },
+      });
+      if (!cat) throw new NotFoundException('Tipe transaksi tidak ditemukan.');
+      if (!cat.isActive)
+        throw new BadRequestException('Tipe transaksi ini sudah nonaktif.');
+      if (cat.direction !== dto.direction)
+        throw new BadRequestException(
+          cat.direction === 'IN'
+            ? 'Tipe ini untuk pemasukan — tidak cocok dengan pengeluaran.'
+            : 'Tipe ini untuk pengeluaran — tidak cocok dengan pemasukan.',
+        );
+    }
     const entry = await this.prisma.ledgerEntry.create({
       data: {
         accountId: dto.accountId,
@@ -309,14 +325,70 @@ export class RefundsService {
         amount: new Prisma.Decimal(String(dto.amount)),
         sourceType: 'MANUAL',
         sourceId: `manual-${Date.now()}`,
+        categoryId: dto.categoryId ?? null,
         description: dto.description.trim(),
         occurredAt,
       },
       include: {
         account: { select: { id: true, name: true, code: true, type: true } },
+        category: { select: { id: true, name: true, direction: true } },
       },
     });
     return entry;
+  }
+
+  // ===== Tipe pemasukan/pengeluaran transaksi harian =====
+
+  /** Daftar tipe — picker memakai yang aktif, manajemen memakai semua. */
+  async listTransactionCategories(opts?: { direction?: string; includeInactive?: boolean }) {
+    return this.prisma.transactionCategoryDef.findMany({
+      where: {
+        ...(opts?.direction ? { direction: opts.direction } : {}),
+        ...(opts?.includeInactive ? {} : { isActive: true }),
+      },
+      orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }],
+    });
+  }
+
+  async createTransactionCategory(dto: { name: string; direction: 'IN' | 'OUT'; sortOrder?: number }) {
+    return this.prisma.transactionCategoryDef.create({
+      data: {
+        name: dto.name.trim(),
+        direction: dto.direction,
+        sortOrder: dto.sortOrder ?? 0,
+      },
+    });
+  }
+
+  async updateTransactionCategory(
+    id: string,
+    dto: { name?: string; direction?: 'IN' | 'OUT'; isActive?: boolean; sortOrder?: number },
+  ) {
+    const cat = await this.prisma.transactionCategoryDef.findUnique({ where: { id } });
+    if (!cat) throw new NotFoundException('Tipe transaksi tidak ditemukan.');
+    return this.prisma.transactionCategoryDef.update({
+      where: { id },
+      data: {
+        ...(dto.name !== undefined ? { name: dto.name.trim() } : {}),
+        ...(dto.direction !== undefined ? { direction: dto.direction } : {}),
+        ...(dto.isActive !== undefined ? { isActive: dto.isActive } : {}),
+        ...(dto.sortOrder !== undefined ? { sortOrder: dto.sortOrder } : {}),
+      },
+    });
+  }
+
+  /** Hapus tipe — ditolak bila masih dipakai entri ledger (nonaktifkan saja). */
+  async deleteTransactionCategory(id: string) {
+    const cat = await this.prisma.transactionCategoryDef.findUnique({ where: { id } });
+    if (!cat) throw new NotFoundException('Tipe transaksi tidak ditemukan.');
+    const used = await this.prisma.ledgerEntry.count({ where: { categoryId: id } });
+    if (used > 0) {
+      throw new BadRequestException(
+        `Tipe ini dipakai ${used} transaksi — nonaktifkan saja agar riwayat tetap terbaca.`,
+      );
+    }
+    await this.prisma.transactionCategoryDef.delete({ where: { id } });
+    return { success: true };
   }
 
   /** Hapus entry MANUAL — hanya transaksi ad-hoc yang boleh dihapus. */
@@ -351,6 +423,7 @@ export class RefundsService {
       where,
       include: {
         account: { select: { id: true, name: true, code: true, type: true } },
+        category: { select: { id: true, name: true, direction: true } },
       },
       orderBy: { occurredAt: 'desc' },
       take: 200,

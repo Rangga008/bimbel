@@ -18,11 +18,9 @@ import { ExamRow, ExamStatus } from '@/lib/phase3c-types';
 import { useAuthStore } from '@/stores/auth-store';
 import { ContentDrilldown, DrillBreadcrumb, useContentCategories, useContentLevels, useDrillState } from '@/components/shared/content-drilldown';
 import { ContentCategoriesManager } from '@/components/shared/content-categories-manager';
-import { Phase1aSelectField } from '@/components/phase1a/phase1a-form-dialog';
 import {
   applyDrill,
   categoryLabel,
-  categoryOptions,
   drillDone,
   drillQuery,
   DRILL_ALL,
@@ -47,7 +45,6 @@ export function ExamsManager({ canManage, basePath = '/ujian' }: ExamsManagerPro
   const me = useAuthStore((s) => s.user);
   const canUnlockProctoring = me?.permissions.includes('exam_proctor.unlock') ?? false;
   const [drill, setDrill] = useDrillState();
-  const [catFilter, setCatFilter] = useState('');
   const [search, setSearch] = useState('');
 
   const examsQ = useQuery({
@@ -173,10 +170,9 @@ export function ExamsManager({ canManage, basePath = '/ujian' }: ExamsManagerPro
   // ditampilkan sebagai daftar flat (judul / kode akses).
   const exams = (q ? allExams : applyDrill(allExams, drill, levels)).filter(
     (e) =>
-      (!catFilter || e.category === catFilter) &&
-      (!q ||
-        e.title.toLowerCase().includes(q) ||
-        e.accessCode?.toLowerCase().includes(q)),
+      !q ||
+      e.title.toLowerCase().includes(q) ||
+      e.accessCode?.toLowerCase().includes(q),
   );
   const done = drillDone(drill) || !!q;
 
@@ -233,7 +229,7 @@ export function ExamsManager({ canManage, basePath = '/ujian' }: ExamsManagerPro
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
-          <DrillBreadcrumb items={allExams} levels={levels} value={drill} onChange={setDrill} />
+          <DrillBreadcrumb items={allExams} levels={levels} categories={catsQ.data} value={drill} onChange={setDrill} />
           <h1 className="mt-1 text-2xl font-semibold tracking-tight">Ujian</h1>
         </div>
         {canManage && (
@@ -252,16 +248,6 @@ export function ExamsManager({ canManage, basePath = '/ujian' }: ExamsManagerPro
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             className="pl-9"
-          />
-        </div>
-        <div className="w-full sm:w-52">
-          <Phase1aSelectField
-            id="exam-cat"
-            label="Kategori"
-            value={catFilter}
-            onChange={setCatFilter}
-            options={categoryOptions(catsQ.data)}
-            placeholder="Semua kategori"
           />
         </div>
         {canManage && (

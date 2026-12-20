@@ -30,6 +30,7 @@ import { FinanceSettings } from "@/components/shared/finance-settings";
 import { WhatsAppOutboxManager } from "@/components/phase5b/whatsapp-outbox-manager";
 import { SkeletonPage } from "@/components/skeleton-page";
 import { findNavItem } from "@/config/role-nav";
+import { ReaderFeedbackTabs } from "@/components/feedback/feedback-tabs";
 
 export default async function AdminAcademicMenuPage({
 	params,
@@ -73,7 +74,7 @@ export default async function AdminAcademicMenuPage({
 	if (slug === "pengaturan") return <FinanceSettings />;
 	if (slug === "akun") return <AccountsManager basePath="/admin-academic" />;
 	if (slug === "notifikasi") return <NotificationsInbox />;
+	if (slug === "feedback") return <ReaderFeedbackTabs admin matrixTitle="Feedback Siswa Mingguan" />;
 	if (slug === "profil") return <ProfilePage />;
 	return <SkeletonPage role="admin-academic" title={item.label} />;
 }
-

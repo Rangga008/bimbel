@@ -22,10 +22,11 @@ import { ContentDrilldown, DrillBreadcrumb, useContentCategories, useContentLeve
 import { ContentCategoriesManager } from '@/components/shared/content-categories-manager';
 import { QuestionImportDialog, QuestionTemplateDialog } from '@/components/phase3a/question-import-dialog';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { FilterSheet } from '@/components/shared/filter-sheet';
+import { useSheetDraft } from '@/lib/use-sheet-draft';
 import {
   applyDrill,
   categoryLabel,
-  categoryOptions,
   drillDone,
   drillQuery,
   DRILL_ALL,
@@ -44,7 +45,11 @@ export function QuestionsManager({ canManage, basePath }: { canManage: boolean; 
   const [drill, setDrill] = useDrillState();
   const [type, setType] = useState('');
   const [difficulty, setDifficulty] = useState('');
-  const [catFilter, setCatFilter] = useState('');
+  // Draft komposisi filter di dalam sheet — diterapkan saat sheet ditutup.
+  const filterDraft = useSheetDraft(
+    { type, difficulty },
+    (v) => { setType(v.type); setDifficulty(v.difficulty); },
+  );
   const [search, setSearch] = useState('');
   const debouncedSearch = useDebouncedValue(search);
   const [deleteTarget, setDeleteTarget] = useState<string | null>(null);
@@ -123,10 +128,8 @@ export function QuestionsManager({ canManage, basePath }: { canManage: boolean; 
   });
 
   const items = listQ.data ?? [];
-  const filtered = applyDrill(items, drill, levels).filter(
-    (i) => !catFilter || i.category === catFilter,
-  );
-  const done = drillDone(drill) || !!debouncedSearch || !!type || !!difficulty || !!catFilter;
+  const filtered = applyDrill(items, drill, levels);
+  const done = drillDone(drill) || !!debouncedSearch || !!type || !!difficulty;
 
   const createUrl = () => {
     const p = new URLSearchParams(drillQuery(drill));
@@ -236,31 +239,38 @@ export function QuestionsManager({ canManage, basePath }: { canManage: boolean; 
   return (
     <div className="flex flex-col gap-4">
       <div>
-        {!debouncedSearch && !type && !difficulty && !catFilter && <DrillBreadcrumb items={items} levels={levels} categories={catsQ.data} value={drill} onChange={setDrill} />}
+        {!debouncedSearch && !type && !difficulty && <DrillBreadcrumb items={items} levels={levels} categories={catsQ.data} value={drill} onChange={setDrill} />}
         <h1 className="mt-1 text-2xl font-semibold tracking-tight">Bank Soal</h1>
       </div>
       <div className="flex flex-wrap items-end gap-3">
-        <div className="w-full sm:w-40">
+        <FilterSheet
+          title="Filter Soal"
+          activeCount={[type, difficulty].filter(Boolean).length}
+          chips={[
+            ...(type ? [{ label: `Tipe: ${QUESTION_TYPES.find((x) => x.value === type)?.label ?? type}`, onRemove: () => setType('') }] : []),
+            ...(difficulty ? [{ label: `Tingkat: ${DIFFICULTY_LEVELS.find((x) => x.value === difficulty)?.label ?? difficulty}`, onRemove: () => setDifficulty('') }] : []),
+          ]}
+          onReset={() => { filterDraft.reset(); setType(''); setDifficulty(''); }}
+          onApply={filterDraft.apply}
+        >
           <Phase1aSelectField
             id="q-type"
             label="Tipe Soal"
-            value={type}
-            onChange={setType}
+            value={filterDraft.values.type}
+            onChange={(v) => filterDraft.set('type', v)}
             options={QUESTION_TYPES.map((t) => ({ value: t.value, label: t.label }))}
             placeholder="Semua tipe"
           />
-        </div>
+          <Phase1aSelectField
+            id="q-difficulty"
+            label="Tingkat Kesulitan"
+            value={filterDraft.values.difficulty}
+            onChange={(v) => filterDraft.set('difficulty', v)}
+            options={DIFFICULTY_LEVELS.map((d) => ({ value: d.value, label: d.label }))}
+            placeholder="Semua tingkat"
+          />
+        </FilterSheet>
         <div className="flex w-full items-end gap-1.5 sm:w-auto">
-          <div className="w-full sm:w-44">
-            <Phase1aSelectField
-              id="q-category"
-              label="Kategori"
-              value={catFilter}
-              onChange={setCatFilter}
-              options={categoryOptions(catsQ.data)}
-              placeholder="Semua kategori"
-            />
-          </div>
           {canManage && (
             <Button
               type="button"
@@ -273,16 +283,6 @@ export function QuestionsManager({ canManage, basePath }: { canManage: boolean; 
               <Settings2 className="size-4" />
             </Button>
           )}
-        </div>
-        <div className="w-full sm:w-40">
-          <Phase1aSelectField
-            id="q-difficulty"
-            label="Tingkat"
-            value={difficulty}
-            onChange={setDifficulty}
-            options={DIFFICULTY_LEVELS.map((d) => ({ value: d.value, label: d.label }))}
-            placeholder="Semua tingkat"
-          />
         </div>
         <div className="relative w-full sm:w-56">
           <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />

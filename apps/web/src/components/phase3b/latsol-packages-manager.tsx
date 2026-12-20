@@ -16,11 +16,9 @@ import { ConfirmDialog } from '@/components/shared/confirm-dialog';
 import { EmptyState } from '@/components/shared/empty-state';
 import { ContentDrilldown, DrillBreadcrumb, useContentCategories, useContentLevels, useDrillState } from '@/components/shared/content-drilldown';
 import { ContentCategoriesManager } from '@/components/shared/content-categories-manager';
-import { Phase1aSelectField } from '@/components/phase1a/phase1a-form-dialog';
 import {
   applyDrill,
   categoryLabel,
-  categoryOptions,
   drillDone,
   drillQuery,
   DRILL_ALL,
@@ -47,7 +45,6 @@ export function LatsolPackagesManager({
   const qc = useQueryClient();
   const router = useRouter();
   const [drill, setDrill] = useDrillState();
-  const [catFilter, setCatFilter] = useState('');
   const [search, setSearch] = useState('');
   const debouncedSearch = useDebouncedValue(search);
   const [deleteTarget, setDeleteTarget] = useState<string | null>(null);
@@ -80,9 +77,7 @@ export function LatsolPackagesManager({
   const items = listQ.data ?? [];
   // Drill kartu untuk semua role — paket siswa sudah di-scope server ke
   // jenjangnya, jadi bucket drill hanya memuat jenjang yang ada kontennya.
-  const filtered = applyDrill(items, drill, levels).filter(
-    (i) => !catFilter || i.category === catFilter,
-  );
+  const filtered = applyDrill(items, drill, levels);
   const done = drillDone(drill) || !!debouncedSearch;
 
   const createUrl = () => {
@@ -140,18 +135,6 @@ export function LatsolPackagesManager({
       {!debouncedSearch && <DrillBreadcrumb items={items} levels={levels} categories={catsQ.data} value={drill} onChange={setDrill} />}
       <div className="flex flex-wrap items-end gap-3">
         <div className="flex w-full items-end gap-1.5 sm:w-auto">
-          {canManage && (
-            <div className="w-full sm:w-44">
-              <Phase1aSelectField
-                id="lp-cat"
-                label="Kategori"
-                value={catFilter}
-                onChange={setCatFilter}
-                options={categoryOptions(catsQ.data)}
-                placeholder="Semua kategori"
-              />
-            </div>
-          )}
           {canManage && (
             <Button
               type="button"

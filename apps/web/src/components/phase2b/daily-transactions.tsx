@@ -2,7 +2,7 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
-import { ArrowDownLeft, ArrowUpRight, Plus, Trash2, Wallet } from 'lucide-react';
+import { ArrowDownLeft, ArrowUpRight, Plus, Tags, Trash2, Wallet } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
@@ -22,6 +22,8 @@ import { CurrencyInput } from '@/components/shared/currency-input';
 import { apiFetch, ApiError } from '@/lib/api-client';
 import { rupiah } from '@/components/phase2a/invoices-manager';
 import { Phase1aSelectField } from '@/components/phase1a/phase1a-form-dialog';
+import { ComboboxField } from '@/components/shared/combobox-field';
+import { TransactionCategoriesDialog, type TransactionCategory } from '@/components/phase2b/transaction-categories-dialog';
 import type { PaymentListItem } from '@/lib/phase2b-types';
 import type { ExpenseRow } from '@/lib/phase2d-types';
 import type { LedgerEntryRow, LedgerResponse } from '@/lib/phase2c-types';
@@ -59,6 +61,8 @@ export function DailyTransactions() {
   const [accountId, setAccountId] = useState('');
   const [amount, setAmount] = useState('');
   const [description, setDescription] = useState('');
+  const [categoryId, setCategoryId] = useState('');
+  const [openTypes, setOpenTypes] = useState(false);
   const [toDelete, setToDelete] = useState<LedgerEntryRow | null>(null);
   const from = `${date}T00:00:00.000`;
   const to = `${date}T23:59:59.999`;
@@ -99,6 +103,12 @@ export function DailyTransactions() {
         byAccount: { id: string; name: string; code: string | null; in: number; out: number }[];
       }>(`/ledger/summary?from=${monthStart}T00:00:00.000&to=${monthEnd}T23:59:59.999`),
   });
+  // Opsi tipe mengikuti jenis transaksi yang dipilih (pemasukan/pengeluaran).
+  const catQ = useQuery({
+    queryKey: ['transaction-categories', 'picker', direction],
+    queryFn: () => apiFetch<TransactionCategory[]>(`/transaction-categories?direction=${direction}`),
+  });
+
   const accountsQ = useQuery({
     queryKey: ['financial-accounts'],
     queryFn: () =>
@@ -126,6 +136,7 @@ export function DailyTransactions() {
           accountId,
           amount: Number(amount),
           description: description.trim(),
+          categoryId: categoryId || undefined,
           occurredAt: `${date}T${new Date().toTimeString().slice(0, 8)}`,
         },
       }),
@@ -134,6 +145,7 @@ export function DailyTransactions() {
       setOpenAdd(false);
       setAmount('');
       setDescription('');
+      setCategoryId('');
       qc.invalidateQueries({ queryKey: ['ledger'] });
       qc.invalidateQueries({ queryKey: ['dashboard'] });
     },
@@ -167,6 +179,9 @@ export function DailyTransactions() {
           </div>
           <Button onClick={() => setOpenAdd(true)}>
             <Plus className="size-4" /> Catat Transaksi
+          </Button>
+          <Button variant="outline" onClick={() => setOpenTypes(true)}>
+            <Tags className="size-4" /> Kelola Tipe
           </Button>
         </div>
       </div>
@@ -287,6 +302,7 @@ export function DailyTransactions() {
                     <td className={TD}>
                       {e.description}
                       <Badge variant="outline" className="ml-1.5">Manual</Badge>
+                      {e.category ? <Badge variant="secondary" className="ml-1">{e.category.name}</Badge> : null}
                     </td>
                     <td className={`${TD} text-muted-foreground`}>—</td>
                     <td className={`${TD} text-muted-foreground`}>{e.account?.name ?? '—'}</td>
@@ -343,7 +359,9 @@ export function DailyTransactions() {
                       {e.description}
                       <Badge variant="outline" className="ml-1.5">Manual</Badge>
                     </td>
-                    <td className={`${TD} text-muted-foreground`}>Ad-hoc</td>
+                    <td className={`${TD} whitespace-nowrap`}>
+                      {e.category ? <Badge variant="secondary">{e.category.name}</Badge> : <span className="text-muted-foreground">Ad-hoc</span>}
+                    </td>
                     <td className={`${TD} whitespace-nowrap`}>{e.account?.name ?? '—'}</td>
                     <td className={`${TDR} font-medium tabular-nums whitespace-nowrap`}>{rupiah(e.amount)}</td>
                     <td className={`${TD} text-right`}>
@@ -385,7 +403,7 @@ export function DailyTransactions() {
                   <button
                     key={d}
                     type="button"
-                    onClick={() => setDirection(d)}
+                    onClick={() => { setDirection(d); setCategoryId(''); }}
                     className={`rounded-lg border px-3 py-2 text-sm font-medium transition-colors ${
                       direction === d ? 'border-primary bg-primary/5 ring-1 ring-primary' : 'hover:border-primary/50'
                     }`}
@@ -406,6 +424,25 @@ export function DailyTransactions() {
               placeholder={accountsQ.isLoading ? 'Memuat akun...' : 'Pilih akun...'}
               required
             />
+            <div className="flex flex-col gap-1.5">
+              <Label>Tipe {direction === 'IN' ? 'pemasukan' : 'pengeluaran'}</Label>
+              <ComboboxField
+                id="daily-cat"
+                value={categoryId}
+                onChange={setCategoryId}
+                options={(catQ.data ?? []).map((c) => ({ value: c.id, label: c.name }))}
+                placeholder={catQ.isLoading ? 'Memuat…' : (catQ.data ?? []).length === 0 ? 'Belum ada tipe — kelola dulu' : '— Pilih tipe —'}
+              />
+              {(catQ.data ?? []).length === 0 && !catQ.isLoading ? (
+                <button
+                  type="button"
+                  className="text-left text-xs text-brand-blue-700 hover:underline"
+                  onClick={() => setOpenTypes(true)}
+                >
+                  Buka Kelola Tipe untuk menambahkan.
+                </button>
+              ) : null}
+            </div>
             <CurrencyInput
               id="daily-amt"
               label="Nominal"
@@ -426,6 +463,11 @@ export function DailyTransactions() {
           </form>
         </DialogContent>
       </Dialog>
+
+      <TransactionCategoriesDialog open={openTypes} onOpenChange={(o) => {
+        setOpenTypes(o);
+        if (!o) qc.invalidateQueries({ queryKey: ['transaction-categories'] });
+      }} />
 
       <ConfirmDialog
         open={toDelete !== null}

@@ -45,6 +45,7 @@ model User {
   passwordResetOtps PasswordResetOtp[]
   reviewedEnrollments Enrollment[] @relation("EnrollmentReviewer")
   feedbackEntries FeedbackEntry[] @relation("FeedbackAuthor")
+  sessionFeedbacks SessionFeedback[] @relation("SessionFeedbackAuthor")
 
   @@map("users")
 }
@@ -186,6 +187,7 @@ model Student {
   pointTransactions PointTransaction[]
   enrollments    Enrollment[]
   feedbackEntries FeedbackEntry[]
+  sessionFeedbacks SessionFeedback[]
   statements     ParentStatement[]
 
   @@index([userId])
@@ -204,6 +206,7 @@ model Parent {
   parentStudents ParentStudent[]
   enrollments    Enrollment[]
   feedbackEntries FeedbackEntry[] @relation("FeedbackParent")
+  sessionFeedbacks SessionFeedback[] @relation("SessionFeedbackParent")
   statements     ParentStatement[]
 
   @@index([userId])
@@ -762,6 +765,7 @@ model Session {
   attendances Attendance[]
   tutorAttendances TutorAttendance[]
   workItems TutorWorkItem[]
+  feedbackEntries SessionFeedback[]
 
   @@index([groupId, startsAt])
   @@index([tutorId, startsAt])
@@ -1056,6 +1060,24 @@ model Refund {
 
 /// Buku besar kas/bank. Sumber: payment VERIFIED (IN) dan refund cash-out (OUT).
 /// Jangan hapus baris — rekonsiliasi manual mengandalkan histori utuh.
+/// Tipe pemasukan/pengeluaran untuk transaksi harian manual (di luar invoice
+/// & RAB) — dikelola admin finance, mis. pemasukan: Pendaftaran/Donasi;
+/// pengeluaran: Operasional/Konsumsi/Transport. Hanya dipakai entry MANUAL.
+model TransactionCategoryDef {
+  id        String   @id @default(uuid())
+  name      String
+  /// IN = pemasukan, OUT = pengeluaran.
+  direction String
+  isActive  Boolean  @default(true)
+  sortOrder Int      @default(0)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  entries   LedgerEntry[]
+
+  @@map("transaction_categories")
+}
+
 model LedgerEntry {
   id          String   @id @default(uuid())
   accountId   String
@@ -1065,13 +1087,15 @@ model LedgerEntry {
   sourceId    String
   paymentId   String?
   refundId    String?
+  categoryId  String?
   description String
   occurredAt  DateTime
   createdAt   DateTime @default(now())
 
-  account FinancialAccount @relation(fields: [accountId], references: [id], onDelete: Restrict)
-  payment Payment?         @relation(fields: [paymentId], references: [id], onDelete: SetNull)
-  refund  Refund?          @relation(fields: [refundId], references: [id], onDelete: SetNull)
+  account  FinancialAccount        @relation(fields: [accountId], references: [id], onDelete: Restrict)
+  payment  Payment?                @relation(fields: [paymentId], references: [id], onDelete: SetNull)
+  refund   Refund?                 @relation(fields: [refundId], references: [id], onDelete: SetNull)
+  category TransactionCategoryDef? @relation(fields: [categoryId], references: [id], onDelete: SetNull)
 
   @@index([accountId, occurredAt])
   @@index([sourceType, sourceId])
@@ -2138,4 +2162,32 @@ model FeedbackEntry {
   @@index([studentId, weekStart])
   @@index([groupId, weekStart])
   @@map("feedback_entries")
+}
+
+/// Feedback per sesi pertemuan — ortu/siswa mengisi setelah sesi berlangsung.
+/// Satu entri per siswa per sesi (siapa pun dari keluarga yang mengisi —
+/// upsert menimpa). Berbeda dengan FeedbackEntry mingguan: ini menempel ke
+/// pertemuan spesifik sehingga tutor bisa membaca masukan untuk sesi yang
+/// dia ajar, dan admin bisa menariknya per minggu/bulan per kelompok/jenjang.
+model SessionFeedback {
+  id        String   @id @default(uuid())
+  sessionId String
+  studentId String
+  content   String   @db.Text
+  /// User yang mengisi (akun siswa atau akun ortu).
+  authorUserId String
+  authorRole   FeedbackAuthorRole
+  /// Profil ortu pengisi — null bila diisi siswa langsung.
+  parentId     String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  session Session       @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  student Student       @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  author  User          @relation("SessionFeedbackAuthor", fields: [authorUserId], references: [id], onDelete: Cascade)
+  parent  Parent?       @relation("SessionFeedbackParent", fields: [parentId], references: [id], onDelete: SetNull)
+
+  @@unique([sessionId, studentId])
+  @@index([studentId])
+  @@map("session_feedback_entries")
 }

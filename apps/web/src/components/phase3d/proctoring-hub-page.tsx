@@ -22,6 +22,8 @@ import type { ExamRow } from '@/lib/phase3c-types';
 import { categoryLabel } from '@/lib/content-taxonomy';
 import { useContentCategories } from '@/components/shared/content-drilldown';
 import { ProctorUnlockPanel } from '@/components/phase3d/proctor-unlock-manager';
+import { FilterSheet } from '@/components/shared/filter-sheet';
+import { useSheetDraft } from '@/lib/use-sheet-draft';
 
 function err(e: unknown, fb: string) {
   return e instanceof ApiError ? e.message : fb;
@@ -65,6 +67,11 @@ export function ProctoringHubPage({ examBasePath }: { examBasePath: string }) {
   const [search, setSearch] = useState('');
   const [liveFilter, setLiveFilter] = useState<LiveFilter>('RUNNING');
   const [catFilter, setCatFilter] = useState('');
+  // Draft komposisi filter di dalam sheet — diterapkan saat sheet ditutup.
+  const filterDraft = useSheetDraft(
+    { liveFilter: liveFilter as string, catFilter },
+    (v) => { setLiveFilter(v.liveFilter as LiveFilter); setCatFilter(v.catFilter); },
+  );
 
   const examsQ = useQuery({
     queryKey: ['exams'],
@@ -134,26 +141,37 @@ export function ProctoringHubPage({ examBasePath }: { examBasePath: string }) {
       </div>
 
       <div className="flex flex-wrap items-end gap-3">
-        <div className="w-full sm:w-56">
+        <FilterSheet
+          title="Filter Ujian"
+          activeCount={[liveFilter, catFilter].filter(Boolean).length}
+          chips={[
+            ...(liveFilter
+              ? [{ label: LIVE_FILTER_OPTIONS.find((x) => x.value === liveFilter)?.label ?? 'Status terpilih', onRemove: () => setLiveFilter('' as LiveFilter) }]
+              : []),
+            ...(catFilter
+              ? [{ label: catOptions.find((x) => x.value === catFilter)?.label ?? 'Tipe terpilih', onRemove: () => setCatFilter('') }]
+              : []),
+          ]}
+          onReset={() => { filterDraft.reset(); setLiveFilter('' as LiveFilter); setCatFilter(''); }}
+          onApply={filterDraft.apply}
+        >
           <Phase1aSelectField
             id="proc-exam-status"
             label="Status Ujian"
-            value={liveFilter}
-            onChange={(v) => setLiveFilter(v as LiveFilter)}
+            value={filterDraft.values.liveFilter}
+            onChange={(v) => filterDraft.set('liveFilter', v)}
             options={LIVE_FILTER_OPTIONS}
             placeholder="Semua ujian aktif"
           />
-        </div>
-        <div className="w-full sm:w-44">
           <Phase1aSelectField
             id="proc-exam-type"
             label="Tipe Ujian"
-            value={catFilter}
-            onChange={setCatFilter}
+            value={filterDraft.values.catFilter}
+            onChange={(v) => filterDraft.set('catFilter', v)}
             options={catOptions}
             placeholder="Semua tipe"
           />
-        </div>
+        </FilterSheet>
         <div className="relative w-full sm:w-64">
           <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
           <Input
