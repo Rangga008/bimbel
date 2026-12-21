@@ -1,4 +1,4 @@
-import { PrismaClient } from '@prisma/client';
+import { PrismaClient, Prisma } from '@prisma/client';
 import { PrismaPg } from '@prisma/adapter-pg';
 import * as bcrypt from 'bcryptjs';
 
@@ -658,6 +658,44 @@ async function main() {
     .map((c) => subjects.get(c))
     .filter((id): id is string => Boolean(id));
 
+  // Kunci stabil untuk jenjang katalog seed. Insiden 21 Des 2026: jenjang
+  // yang di-rename admin lewat UI membuat upsert ber-nama mengira jenjang itu
+  // belum ada → seed membuat DUPLIKAT, lalu crash saat membuat paket karena
+  // kode paket (turunan levelId) menabrak constraint unik. Sekarang jenjang
+  // katalog disegel `code` deterministik: row baru langsung berkode, row legacy
+  // tanpa kode diadopsi sekali lewat nama. Rename jenjang tidak lagi
+  // memengaruhi idempotensi.
+  const upsertCatalogLevel = async (
+    createData: Prisma.LevelUncheckedCreateInput & {
+      programId: string;
+      name: string;
+      code: string;
+    },
+    updateData: Prisma.LevelUncheckedUpdateInput,
+  ) => {
+    let lvl = await prisma.level.findFirst({
+      where: { programId: createData.programId, code: createData.code },
+      select: { id: true },
+    });
+    if (!lvl) {
+      // Row legacy (dipasang sebelum kunci stabil) belum punya code — adopsi
+      // yang paling lama bila namanya masih persis nama katalog.
+      lvl = await prisma.level.findFirst({
+        where: { programId: createData.programId, name: createData.name },
+        select: { id: true },
+        orderBy: { createdAt: 'asc' },
+      });
+    }
+    if (lvl) {
+      await prisma.level.update({
+        where: { id: lvl.id },
+        data: { ...updateData, code: createData.code },
+      });
+      return { id: lvl.id };
+    }
+    return prisma.level.create({ data: createData, select: { id: true } });
+  };
+
   const regProgram = await prisma.program.upsert({
     where: { code: 'REG' },
     create: {
@@ -697,11 +735,8 @@ async function main() {
         monthlyCount,
         registrationFee: regOverride,
       };
-      const lvl = await prisma.level.upsert({
-        where: {
-          programId_name: { programId: regProgram.id, name: gl.name },
-        },
-        create: {
+      const lvl = await upsertCatalogLevel(
+        {
           programId: regProgram.id,
           gradeLevelId: glId,
           name: gl.name,
@@ -709,8 +744,8 @@ async function main() {
           sortOrder: gl.sortOrder,
           ...pricing,
         },
-        update: { gradeLevelId: glId, ...pricing },
-      });
+        { gradeLevelId: glId, ...pricing },
+      );
       regLevelByCode.set(glCode, lvl.id);
       await prisma.levelSubject.createMany({
         data: ALL_SUBJECTS.map((subjectId) => ({
@@ -735,28 +770,28 @@ async function main() {
     update: { category: 'EXTRA', registrationFee: 200000 },
   });
   const extraLevels = [
-    { name: 'Berhitung (Kelas 2-9)', subs: ['MTK'], price: 150000, promo: 75000, sort: 1 },
-    { name: 'Deeniyat / Ngaji', subs: [] as string[], price: 200000, promo: 150000, sort: 2 },
-    { name: 'B. Inggris — Basic 1', subs: ['BIG'], price: 200000, promo: 100000, sort: 3 },
-    { name: 'B. Inggris — Basic 2', subs: ['BIG'], price: 200000, promo: 100000, sort: 4 },
-    { name: 'B. Inggris — Basic 3-4', subs: ['BIG'], price: 250000, promo: 125000, sort: 5 },
-    { name: 'B. Inggris — Elementari 1', subs: ['BIG'], price: 250000, promo: 125000, sort: 6 },
-    { name: 'B. Inggris — Elementari 2', subs: ['BIG'], price: 250000, promo: 125000, sort: 7 },
-    { name: 'B. Inggris — Elementari 3', subs: ['BIG'], price: 300000, promo: 150000, sort: 8 },
+    { name: 'Berhitung (Kelas 2-9)', code: 'EXT-BERHITUNG', subs: ['MTK'], price: 150000, promo: 75000, sort: 1 },
+    { name: 'Deeniyat / Ngaji', code: 'EXT-DEENIYAT', subs: [] as string[], price: 200000, promo: 150000, sort: 2 },
+    { name: 'B. Inggris — Basic 1', code: 'EXT-BIG-B1', subs: ['BIG'], price: 200000, promo: 100000, sort: 3 },
+    { name: 'B. Inggris — Basic 2', code: 'EXT-BIG-B2', subs: ['BIG'], price: 200000, promo: 100000, sort: 4 },
+    { name: 'B. Inggris — Basic 3-4', code: 'EXT-BIG-B34', subs: ['BIG'], price: 250000, promo: 125000, sort: 5 },
+    { name: 'B. Inggris — Elementari 1', code: 'EXT-BIG-E1', subs: ['BIG'], price: 250000, promo: 125000, sort: 6 },
+    { name: 'B. Inggris — Elementari 2', code: 'EXT-BIG-E2', subs: ['BIG'], price: 250000, promo: 125000, sort: 7 },
+    { name: 'B. Inggris — Elementari 3', code: 'EXT-BIG-E3', subs: ['BIG'], price: 300000, promo: 150000, sort: 8 },
   ];
   for (const e of extraLevels) {
-    const lvl = await prisma.level.upsert({
-      where: { programId_name: { programId: extProgram.id, name: e.name } },
-      create: {
+    const lvl = await upsertCatalogLevel(
+      {
         programId: extProgram.id,
         name: e.name,
+        code: e.code,
         sortOrder: e.sort,
         price: e.price,
         priceUnit: 'MONTH',
         promoPrice: e.promo,
       },
-      update: { price: e.price, priceUnit: 'MONTH', promoPrice: e.promo },
-    });
+      { price: e.price, priceUnit: 'MONTH', promoPrice: e.promo },
+    );
     await prisma.levelSubject.createMany({
       data: e.subs
         .map((c) => subjects.get(c))
@@ -779,34 +814,34 @@ async function main() {
     update: { category: 'PRIVAT', registrationFee: 200000 },
   });
   const privateLevels = [
-    { name: 'Pra Sekolah (TK)', price: 100000, tiers: { '2': 75000, '3': 65000, '4': 55000, '5': 45000 }, dur: 60, sort: 1 },
-    { name: 'Kelas 1-3 SD', price: 100000, tiers: { '2': 75000, '3': 65000, '4': 55000, '5': 45000 }, dur: 60, sort: 2 },
-    { name: 'Kelas 4-6 SD', price: 120000, tiers: { '2': 90000, '3': 78000, '4': 66000, '5': 54000 }, dur: 60, sort: 3 },
-    { name: 'Kelas 7-8 SMP', price: 120000, tiers: { '2': 90000, '3': 78000, '4': 66000, '5': 54000 }, dur: 90, sort: 4 },
-    { name: 'Kelas 9 SMP', price: 140000, tiers: { '2': 90000, '3': 78000, '4': 66000, '5': 54000 }, dur: 90, sort: 5 },
-    { name: 'Kelas 10-11 SMA', price: 130000, tiers: { '2': 97500, '3': 84500, '4': 71500, '5': 58500 }, dur: 90, sort: 6 },
-    { name: 'Kelas 12 SMA', price: 130000, tiers: { '2': 97500, '3': 84500, '4': 71500, '5': 58500 }, dur: 90, sort: 7 },
-    { name: 'Kursus B. Inggris', price: 120000, tiers: { '2': 90000, '3': 78000, '4': 66000, '5': 54000 }, dur: 90, sort: 8 },
+    { name: 'Pra Sekolah (TK)', code: 'PRV-TK', price: 100000, tiers: { '2': 75000, '3': 65000, '4': 55000, '5': 45000 }, dur: 60, sort: 1 },
+    { name: 'Kelas 1-3 SD', code: 'PRV-SD13', price: 100000, tiers: { '2': 75000, '3': 65000, '4': 55000, '5': 45000 }, dur: 60, sort: 2 },
+    { name: 'Kelas 4-6 SD', code: 'PRV-SD46', price: 120000, tiers: { '2': 90000, '3': 78000, '4': 66000, '5': 54000 }, dur: 60, sort: 3 },
+    { name: 'Kelas 7-8 SMP', code: 'PRV-SMP78', price: 120000, tiers: { '2': 90000, '3': 78000, '4': 66000, '5': 54000 }, dur: 90, sort: 4 },
+    { name: 'Kelas 9 SMP', code: 'PRV-SMP9', price: 140000, tiers: { '2': 90000, '3': 78000, '4': 66000, '5': 54000 }, dur: 90, sort: 5 },
+    { name: 'Kelas 10-11 SMA', code: 'PRV-SMA1011', price: 130000, tiers: { '2': 97500, '3': 84500, '4': 71500, '5': 58500 }, dur: 90, sort: 6 },
+    { name: 'Kelas 12 SMA', code: 'PRV-SMA12', price: 130000, tiers: { '2': 97500, '3': 84500, '4': 71500, '5': 58500 }, dur: 90, sort: 7 },
+    { name: 'Kursus B. Inggris', code: 'PRV-INGGRIS', price: 120000, tiers: { '2': 90000, '3': 78000, '4': 66000, '5': 54000 }, dur: 90, sort: 8 },
   ];
   for (const p of privateLevels) {
-    const lvl = await prisma.level.upsert({
-      where: { programId_name: { programId: prvProgram.id, name: p.name } },
-      create: {
+    const lvl = await upsertCatalogLevel(
+      {
         programId: prvProgram.id,
         name: p.name,
+        code: p.code,
         sortOrder: p.sort,
         price: p.price,
         priceUnit: 'SESSION',
         sessionPrices: p.tiers,
         sessionDurationMin: p.dur,
       },
-      update: {
+      {
         price: p.price,
         priceUnit: 'SESSION',
         sessionPrices: p.tiers,
         sessionDurationMin: p.dur,
       },
-    });
+    );
     await prisma.levelSubject.createMany({
       data: ALL_SUBJECTS.map((subjectId) => ({ levelId: lvl.id, subjectId })),
       skipDuplicates: true,
@@ -870,8 +905,15 @@ async function main() {
   });
   for (const lvl of allActiveLevels) {
     const pkgName = `Paket ${lvl.name}`;
+    // Idempotensi berdasarkan levelId — kunci stabil yang tidak berubah saat
+    // jenjang di-rename. Insiden 21 Des 2026: cek lama memakai (levelId, name)
+    // sehingga rename jenjang membuat seed mengira paket belum ada, lalu create
+    // menabrak constraint unik `code` (turunan levelId) → seed crash saat
+    // restart container. Juga aman untuk level yang punya beberapa paket:
+    // bila admin sudah membuat paket manual untuk level ini, seed tidak
+    // menimpa/menduplikat.
     const exists = await prisma.package.findFirst({
-      where: { levelId: lvl.id, name: pkgName },
+      where: { levelId: lvl.id },
       select: { id: true },
     });
     if (exists) continue;
