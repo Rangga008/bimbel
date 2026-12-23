@@ -84,6 +84,8 @@ const PERMISSION_CODES = {
   ENROLLMENT_VIEW: 'enrollment.view',
   ENROLLMENT_REVIEW: 'enrollment.review',
   ENROLLMENT_PLACE: 'enrollment.place',
+  REGISTRATION_FORM_VIEW: 'registration_form.view',
+  REGISTRATION_FORM_MANAGE: 'registration_form.manage',
 } as const;
 
 const ROLE_NAMES = {
@@ -210,6 +212,9 @@ const ROLE_PERMISSION_MAP: Record<string, string[]> = {
     PERMISSION_CODES.ENROLLMENT_VIEW,
     PERMISSION_CODES.ENROLLMENT_CREATE,
     PERMISSION_CODES.ENROLLMENT_REVIEW,
+    // Formulir pendaftaran dinamis — finance menyusun pertanyaan & verifikasi kiriman.
+    PERMISSION_CODES.REGISTRATION_FORM_VIEW,
+    PERMISSION_CODES.REGISTRATION_FORM_MANAGE,
   ],
   [ROLE_NAMES.ADMIN_ACADEMIC]: [
     PERMISSION_CODES.DASHBOARD_ADMIN_ACADEMIC_VIEW,
@@ -261,6 +266,8 @@ const ROLE_PERMISSION_MAP: Record<string, string[]> = {
     PERMISSION_CODES.ENROLLMENT_VIEW,
     PERMISSION_CODES.ENROLLMENT_CREATE,
     PERMISSION_CODES.ENROLLMENT_PLACE,
+    // Kiriman formulir pendaftaran terlihat academic (read-only) — verifikasi milik finance.
+    PERMISSION_CODES.REGISTRATION_FORM_VIEW,
     // Pengaturan bersama — kedua admin bisa kontribusi (template reminder,
     // branding, akun kas, dsb).
     PERMISSION_CODES.SETTINGS_MANAGE,
@@ -338,6 +345,8 @@ const ROLE_PERMISSION_MAP: Record<string, string[]> = {
     PERMISSION_CODES.ENROLLMENT_VIEW,
     PERMISSION_CODES.ENROLLMENT_CREATE,
     PERMISSION_CODES.ENROLLMENT_REVIEW,
+    PERMISSION_CODES.REGISTRATION_FORM_VIEW,
+    PERMISSION_CODES.REGISTRATION_FORM_MANAGE,
     PERMISSION_CODES.ENROLLMENT_PLACE,
     // Backup & restore database — halaman Pengaturan milik owner.
     PERMISSION_CODES.BACKUP_MANAGE,

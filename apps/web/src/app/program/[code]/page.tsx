@@ -27,6 +27,7 @@ import { SiteHeader } from "@/components/public/site-header";
 import { SiteFooter } from "@/components/public/site-footer";
 import {
 	DEFAULT_REGISTRATION_URL,
+	regLinkProps,
 	fmtIDR,
 	programSlug,
 	useLanding,
@@ -130,6 +131,13 @@ export default function ProgramDetailPage({
 	const program = landingQ.data?.catalog.find(
 		(p) => programSlug(p.code) === code.toLowerCase(),
 	);
+
+	// Bawa nama program sebagai konteks ke formulir internal — tampil di hero
+	// formulir dan ikut tersimpan di kiriman (kolom minat program).
+	const ctaUrl =
+		regUrl.startsWith("/") && program
+			? `${regUrl}?program=${encodeURIComponent(program.name)}`
+			: regUrl;
 
 	const Icon = program ? (PROGRAM_ICONS[program.code] ?? GraduationCap) : GraduationCap;
 	const pkgCount = program?.levels.reduce((n, l) => n + l.packages.length, 0) ?? 0;
@@ -323,7 +331,7 @@ export default function ProgramDetailPage({
 							</div>
 							<Button
 								render={
-									<a href={regUrl} target="_blank" rel="noopener noreferrer" />
+									<a {...regLinkProps(ctaUrl)} />
 								}
 								className="gap-2 bg-brand-gold-400 font-semibold text-brand-blue-900 hover:bg-brand-gold-300"
 							>

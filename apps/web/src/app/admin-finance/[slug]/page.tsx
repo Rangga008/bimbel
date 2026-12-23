@@ -18,6 +18,7 @@ import { ProfilePage } from "@/components/shared/profile-page";
 import { NotificationsInbox } from "@/components/phase1d/notifications-inbox";
 import { MediaLibraryManager } from "@/components/shared/media-library-manager";
 import { FinanceEnrollments } from "@/components/enrollments/finance-enrollments";
+import { PendaftaranHub } from "@/components/form-builder/pendaftaran-hub";
 import { PricingManager } from "@/components/phase1a/pricing-manager";
 import { ProgramsManager } from "@/components/phase1a/programs-manager";
 import { GroupsManager } from "@/components/phase1b/groups-manager";
@@ -32,7 +33,8 @@ export default async function AdminFinanceMenuPage({
 	const { slug } = await params;
 	const item = findNavItem("admin-finance", slug);
 	if (!item) notFound();
-	if (slug === "pendaftaran") return <FinanceEnrollments />;
+	if (slug === "pendaftaran")
+		return <PendaftaranHub pipeline={<FinanceEnrollments />} />;
 	if (slug === "harga-program") return <PricingManager />;
 	if (slug === "program")
 		return <ProgramsManager canManage basePath="/admin-finance" />;

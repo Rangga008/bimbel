@@ -25,6 +25,7 @@ import { ROLE_KEY_BY_BACKEND_NAME } from "@/config/role-nav";
 import { ThemeToggle } from "@/components/shared/theme-toggle";
 import {
 	DEFAULT_REGISTRATION_URL,
+	regLinkProps,
 	programSlug,
 	useLanding,
 } from "@/lib/landing";
@@ -123,7 +124,7 @@ export function SiteHeader() {
 					<Button
 						variant="outline"
 						size="sm"
-						render={<a href={regUrl} target="_blank" rel="noopener noreferrer" />}
+						render={<a {...regLinkProps(regUrl)} />}
 						className="gap-1.5 border-white/30 bg-white/5 text-white hover:bg-white/15 hover:text-white"
 					>
 						Info Pendaftaran
@@ -206,7 +207,7 @@ export function SiteHeader() {
 							<div className="mt-4 flex flex-col gap-2">
 								<SheetClose
 									render={
-										<a href={regUrl} target="_blank" rel="noopener noreferrer" />
+										<a {...regLinkProps(regUrl)} />
 									}
 								>
 									<span className="block rounded-lg border px-3 py-2.5 text-center text-sm font-medium">

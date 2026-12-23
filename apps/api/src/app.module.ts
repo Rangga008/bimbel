@@ -22,6 +22,7 @@ import { NotificationsModule } from './modules/notifications/notifications.modul
 import { InvoicesModule } from './modules/invoices/invoices.module';
 import { PaymentsModule } from './modules/payments/payments.module';
 import { EnrollmentsModule } from './modules/enrollments/enrollments.module';
+import { FormBuilderModule } from './modules/form-builder/form-builder.module';
 import { RefundsModule } from './modules/refunds/refunds.module';
 import { BudgetModule } from './modules/budget/budget.module';
 import { ExpenseModule } from './modules/expenses/expense.module';
@@ -86,6 +87,7 @@ import { BackupModule } from './common/backup/backup.module';
     InvoicesModule,
     PaymentsModule,
     EnrollmentsModule,
+    FormBuilderModule,
     RefundsModule,
     BudgetModule,
     ExpenseModule,

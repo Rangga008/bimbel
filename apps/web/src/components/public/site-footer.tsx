@@ -88,8 +88,7 @@ export function SiteFooter() {
 						))}
 						<a
 							href={regUrl}
-							target="_blank"
-							rel="noopener noreferrer"
+							{...(regUrl.startsWith("/") ? {} : { target: "_blank", rel: "noopener noreferrer" })}
 							className="w-fit transition-colors hover:text-white"
 						>
 							Info &amp; Pendaftaran

@@ -44,6 +44,7 @@ model User {
   passwordResetTokens PasswordResetToken[]
   passwordResetOtps PasswordResetOtp[]
   reviewedEnrollments Enrollment[] @relation("EnrollmentReviewer")
+  reviewedFormSubmissions FormSubmission[] @relation("FormSubmissionReviewer")
   feedbackEntries FeedbackEntry[] @relation("FeedbackAuthor")
   sessionFeedbacks SessionFeedback[] @relation("SessionFeedbackAuthor")
 
@@ -545,6 +546,65 @@ model Enrollment {
   @@index([studentId])
   @@index([status])
   @@map("enrollments")
+}
+
+/// Formulir buku tamu / info pendaftaran dinamis (pengganti Google Form).
+/// Admin finance menyusun pertanyaan sendiri — teks, tanggal, pilihan,
+/// upload file, dll. Versi publik dirender di halaman /info-pendaftaran.
+model FormQuestion {
+  id        String   @id @default(uuid())
+  label     String
+  /// TEXT | TEXTAREA | DATE | PHONE | NUMBER | SELECT | RADIO | CHECKBOX | FILE
+  type      String
+  /// Pilihan jawaban untuk SELECT/RADIO/CHECKBOX — array string JSON.
+  options   Json?
+  required  Boolean  @default(false)
+  helpText  String?
+  sortOrder Int      @default(0)
+  isActive  Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  answers   FormAnswer[]
+
+  @@map("form_questions")
+}
+
+/// Satu kiriman formulir buku tamu dari calon ortu/siswa (tanpa akun).
+/// Diverifikasi admin finance — status: NEW (belum dibaca) / CONTACTED
+/// (sudah dihubungi) / VERIFIED (terverifikasi/selesai) / REJECTED (ditolak).
+model FormSubmission {
+  id            String   @id @default(uuid())
+  status        String   @default("NEW")
+  /// Program yang diminati — diisi otomatis bila pengisi datang dari
+  /// halaman /program (query param), bukan dari pertanyaan dinamis.
+  programInterest String?
+  reviewerNotes String?
+  reviewedById  String?
+  reviewedAt    DateTime?
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  answers    FormAnswer[]
+  reviewedBy User?       @relation("FormSubmissionReviewer", fields: [reviewedById], references: [id], onDelete: SetNull)
+
+  @@index([status, createdAt])
+  @@map("form_submissions")
+}
+
+model FormAnswer {
+  id           String @id @default(uuid())
+  submissionId String
+  questionId   String
+  /// Nilai jawaban — teks biasa; CHECKBOX = array JSON string;
+  /// FILE = URL file media hasil upload.
+  value        String @db.Text
+
+  submission FormSubmission @relation(fields: [submissionId], references: [id], onDelete: Cascade)
+  question   FormQuestion   @relation(fields: [questionId], references: [id], onDelete: Cascade)
+
+  @@index([submissionId])
+  @@map("form_answers")
 }
 
 /// Surat pernyataan/kontrak belajar ortu — diisi setelah anak didaftarkan.

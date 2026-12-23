@@ -120,6 +120,9 @@ export const PERMISSION_CODES = {
   ENROLLMENT_VIEW: 'enrollment.view',
   ENROLLMENT_REVIEW: 'enrollment.review',
   ENROLLMENT_PLACE: 'enrollment.place',
+  // --- Formulir info pendaftaran dinamis (buku tamu pengganti Google Form) ---
+  REGISTRATION_FORM_VIEW: 'registration_form.view',
+  REGISTRATION_FORM_MANAGE: 'registration_form.manage',
 } as const;
 
 export type PermissionCode =

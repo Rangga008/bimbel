@@ -489,7 +489,7 @@ export const SETTING_DEFS: {
   display: {
     defaults: {
       heroImages: [],
-      registrationUrl: 'https://s.id/info-daftarGFS2627',
+      registrationUrl: '/info-pendaftaran',
       contactUrl: '',
       ...LANDING_DISPLAY_DEFAULTS,
       testimonials: [
@@ -546,9 +546,14 @@ export const SETTING_DEFS: {
         'display.registrationUrl',
         500,
       );
-      if (registrationUrl && !/^https?:\/\//.test(registrationUrl)) {
+      // URL relatif (/info-pendaftaran) = formulir internal; http(s) = eksternal.
+      if (
+        registrationUrl &&
+        !/^https?:\/\//.test(registrationUrl) &&
+        !registrationUrl.startsWith('/')
+      ) {
         throw new BadRequestException(
-          'display.registrationUrl harus URL http(s):// yang valid.',
+          'display.registrationUrl harus URL http(s):// atau path internal diawali /.',
         );
       }
       const contactUrl = asString(

@@ -57,6 +57,7 @@ import { SiteHeader } from "@/components/public/site-header";
 import { SiteFooter } from "@/components/public/site-footer";
 import {
 	DEFAULT_REGISTRATION_URL,
+	regLinkProps,
 	fmtIDR,
 	landingHeroImages,
 	programSlug,
@@ -476,6 +477,7 @@ export default function LandingPage() {
 	const heroImages = landingHeroImages(display);
 	const regUrl =
 		display?.registrationUrl || DEFAULT_REGISTRATION_URL;
+	const regExternal = !regUrl.startsWith("/");
 	// Link "Hubungi Kami" — diatur di Pengaturan > Tampilan Landing
 	// (wa.me/…); kosong → tombol disembunyikan.
 	const contactUrl = display?.contactUrl || "";
@@ -631,8 +633,7 @@ export default function LandingPage() {
 							) : null}
 							<a
 								href={regUrl}
-								target="_blank"
-								rel="noopener noreferrer"
+							{...(regExternal ? { target: "_blank", rel: "noopener noreferrer" } : {})}
 								className="text-sm font-medium text-brand-gold-300 underline-offset-4 transition-colors hover:text-brand-gold-200 hover:underline"
 							>
 								Info pendaftaran (buku tamu) →
@@ -915,7 +916,7 @@ export default function LandingPage() {
 						</div>
 					</div>
 					<Button
-						render={<Link href="/daftar" />}
+						render={<a {...regLinkProps(regUrl)} />}
 						className="gap-2 bg-brand-gold-400 font-semibold text-brand-blue-900 hover:bg-brand-gold-300"
 					>
 						Isi Formulir Pendaftaran
@@ -1169,8 +1170,7 @@ export default function LandingPage() {
 							) : null}
 							<a
 								href={regUrl}
-								target="_blank"
-								rel="noopener noreferrer"
+							{...(regExternal ? { target: "_blank", rel: "noopener noreferrer" } : {})}
 								className="text-sm font-medium text-brand-gold-300 underline-offset-4 transition-colors hover:text-brand-gold-200 hover:underline"
 							>
 								Info pendaftaran (buku tamu) →

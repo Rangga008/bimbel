@@ -22,6 +22,7 @@ import { SiteHeader } from "@/components/public/site-header";
 import { SiteFooter } from "@/components/public/site-footer";
 import {
 	DEFAULT_REGISTRATION_URL,
+	regLinkProps,
 	programSlug,
 	useLanding,
 } from "@/lib/landing";
@@ -164,7 +165,7 @@ export default function ProgramCatalogPage() {
 					</div>
 					<Button
 						render={
-							<a href={regUrl} target="_blank" rel="noopener noreferrer" />
+							<a {...regLinkProps(regUrl)} />
 						}
 						className="gap-2 bg-brand-gold-400 font-semibold text-brand-blue-900 hover:bg-brand-gold-300"
 					>

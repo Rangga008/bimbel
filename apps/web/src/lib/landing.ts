@@ -134,7 +134,18 @@ export interface LandingData {
 }
 
 /** Fallback link formulir bila pengaturan belum diisi. */
-export const DEFAULT_REGISTRATION_URL = 'https://s.id/info-daftarGFS2627';
+export const DEFAULT_REGISTRATION_URL = '/info-pendaftaran';
+
+/** Props <a> untuk link pendaftaran — URL internal (/info-pendaftaran)
+ *  dibuka di tab yang sama; URL eksternal tetap tab baru. */
+export function regLinkProps(url: string): {
+	href: string;
+	target?: string;
+	rel?: string;
+} {
+	if (url.startsWith("/")) return { href: url };
+	return { href: url, target: "_blank", rel: "noopener noreferrer" };
+}
 
 export function useLanding() {
   return useQuery({

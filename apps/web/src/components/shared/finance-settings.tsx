@@ -842,19 +842,19 @@ export function FinanceSettings() {
 							{/* ---- Link pendaftaran ---- */}
 							<LandingSubSection
 								title="Link Buku Tamu / Formulir Pendaftaran"
-								hint="Tombol 'Buku Tamu'/'Info & Pendaftaran' di header, hero, dan footer mengarah ke link ini — ganti tiap tahun ajaran."
+								hint="Tombol 'Info & Pendaftaran' di header, hero, dan footer mengarah ke link ini. Kosongkan untuk memakai formulir pendaftaran internal (/info-pendaftaran); isi URL eksternal hanya bila terpaksa memakai form luar."
 								saving={saving}
 								onSave={() =>
 									saveMutation.mutate({ key: "display", value: display })
 								}
 							>
 								<Input
-									type="url"
+									type="text"
 									value={display.registrationUrl}
 									onChange={(e) =>
 										setDisplay({ ...display, registrationUrl: e.target.value })
 									}
-									placeholder="https://s.id/info-daftarGFS2627"
+									placeholder="/info-pendaftaran"
 								/>
 							</LandingSubSection>
 

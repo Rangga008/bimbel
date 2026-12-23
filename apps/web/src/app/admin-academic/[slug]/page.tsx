@@ -6,6 +6,7 @@ import { ProgramsManager } from "@/components/phase1a/programs-manager";
 import { PricingManager } from "@/components/phase1a/pricing-manager";
 import { LevelsManager } from "@/components/phase1a/levels-manager";
 import { AcademicEnrollments } from "@/components/enrollments/academic-enrollments";
+import { PendaftaranHub } from "@/components/form-builder/pendaftaran-hub";
 import { GroupsManager } from "@/components/phase1b/groups-manager";
 import { FacilitiesManager } from "@/components/phase1c/facilities-manager";
 import { JadwalSesiManager } from "@/components/phase1c/jadwal-sesi-manager";
@@ -43,7 +44,8 @@ export default async function AdminAcademicMenuPage({
 	if (slug === "program") return <ProgramsManager canManage basePath="/admin-academic" />;
 	if (slug === "harga-program") return <PricingManager />;
 	if (slug === "level") return <LevelsManager canManage />;
-	if (slug === "pendaftaran") return <AcademicEnrollments />;
+	if (slug === "pendaftaran")
+		return <PendaftaranHub pipeline={<AcademicEnrollments />} />;
 	if (slug === "kelompok") return <GroupsManager canManage basePath="/admin-academic" />;
 	if (slug === "siswa") return <StudentsManager canManage basePath="/admin-academic" />;
 	if (slug === "orang-tua") return <ParentsManager canManage basePath="/admin-academic" />;
