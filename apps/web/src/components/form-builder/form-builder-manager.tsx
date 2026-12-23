@@ -231,9 +231,9 @@ export function FormBuilderManager({ canManage }: { canManage: boolean }) {
 				<div className="flex flex-col gap-2">
 					{questions.map((q, i) => (
 						<Card key={q.id} className={q.isActive ? "" : "opacity-60"}>
-							<CardContent className="flex items-center gap-3 px-4 py-3">
+							<CardContent className="flex flex-wrap items-center gap-3 px-4 py-3">
 								<GripVertical className="size-4 shrink-0 text-muted-foreground/50" />
-								<div className="min-w-0 flex-1">
+								<div className="min-w-0 w-full sm:w-auto sm:flex-1">
 									<div className="flex flex-wrap items-center gap-2">
 										<span className="font-medium">
 											{q.label}

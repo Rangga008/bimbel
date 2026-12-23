@@ -138,6 +138,12 @@ export default function ProgramDetailPage({
 		regUrl.startsWith("/") && program
 			? `${regUrl}?program=${encodeURIComponent(program.name)}`
 			: regUrl;
+	// CTA per jenjang — bawa konteks program+jenjang supaya admin tahu
+	// persis paket yang diminati pengisi formulir.
+	const levelCtaUrl = (levelName: string) =>
+		regUrl.startsWith("/") && program
+			? `${regUrl}?program=${encodeURIComponent(`${program.name} — ${levelName}`)}`
+			: regUrl;
 
 	const Icon = program ? (PROGRAM_ICONS[program.code] ?? GraduationCap) : GraduationCap;
 	const pkgCount = program?.levels.reduce((n, l) => n + l.packages.length, 0) ?? 0;
@@ -312,6 +318,15 @@ export default function ProgramDetailPage({
 												))}
 											</div>
 										) : null}
+										<Button
+											size="sm"
+											variant="outline"
+											render={<a {...regLinkProps(levelCtaUrl(l.name))} />}
+											className="mt-1 w-full gap-1.5 border-brand-blue-300 text-brand-blue-700 hover:bg-brand-blue-50"
+										>
+											Daftar Jenjang Ini
+											<ArrowRight className="size-3.5" />
+										</Button>
 									</CardContent>
 								</Card>
 							))}

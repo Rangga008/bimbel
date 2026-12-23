@@ -107,11 +107,7 @@ export default function ProgramCatalogPage() {
 								0,
 							);
 							return (
-								<Link
-									key={p.id}
-									href={`/program/${programSlug(p.code)}`}
-									className="group"
-								>
+								<div key={p.id} className="group">
 									<Card className="flex h-full flex-col transition-all hover:-translate-y-0.5 hover:border-brand-blue-300 hover:shadow-xl">
 										<CardHeader>
 											<div className="flex items-start justify-between gap-2">
@@ -120,7 +116,14 @@ export default function ProgramCatalogPage() {
 												</span>
 												<ArrowRight className="size-5 text-muted-foreground transition-transform group-hover:translate-x-1 group-hover:text-brand-blue-600" />
 											</div>
-											<CardTitle className="text-lg">{p.name}</CardTitle>
+											<CardTitle className="text-lg">
+												<Link
+													href={`/program/${programSlug(p.code)}`}
+													className="transition-colors hover:text-brand-blue-700"
+												>
+													{p.name}
+												</Link>
+											</CardTitle>
 											<CardDescription>
 												{p.description || PROGRAM_TAGLINE[p.code] || "Program belajar."}
 											</CardDescription>
@@ -142,14 +145,29 @@ export default function ProgramCatalogPage() {
 													</Badge>
 												) : null}
 											</div>
-											{/* Harga sengaja tidak ditampilkan — klik kartu untuk
-											    membuka detail jenjang & harga. */}
-											<p className="text-sm font-medium text-brand-blue-700">
-												Lihat jenjang &amp; harga →
-											</p>
+											{/* Harga sengaja tidak ditampilkan — buka detail untuk
+											    jenjang & harga, atau langsung ke formulir. */}
+											<div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+												<Link
+													href={`/program/${programSlug(p.code)}`}
+													className="text-sm font-medium text-brand-blue-700 transition-colors hover:text-brand-blue-900"
+												>
+													Lihat jenjang &amp; harga →
+												</Link>
+												<a
+													{...regLinkProps(
+														regUrl.startsWith("/")
+															? `${regUrl}?program=${encodeURIComponent(p.name)}`
+															: regUrl,
+													)}
+													className="text-sm font-semibold text-brand-gold-600 transition-colors hover:text-brand-gold-700"
+												>
+													Daftar →
+												</a>
+											</div>
 										</CardContent>
 									</Card>
-								</Link>
+								</div>
 							);
 						})}
 					</div>
