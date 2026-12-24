@@ -498,6 +498,16 @@ export class EnrollmentsService {
     if (Number.isNaN(backfillPaidAt.getTime())) {
       throw new BadRequestException('Tanggal paidAt tidak valid.');
     }
+    // Tanggal daftar asli (migrasi) — null = createdAt. Dipakai untuk
+    // melacak lama berjalan siswa di programnya.
+    let registeredAt: Date | null = null;
+    if (dto.registeredAt) {
+      const rd = new Date(dto.registeredAt);
+      if (Number.isNaN(rd.getTime())) {
+        throw new BadRequestException('Tanggal registeredAt tidak valid.');
+      }
+      registeredAt = rd;
+    }
     const discAmount = Math.max(0, Number(dto.discountAmount) || 0);
     const discMonths = dto.discountMonths ?? null;
     const discLabel = dto.discountReason?.trim() || 'Diskon';
@@ -597,6 +607,7 @@ export class EnrollmentsService {
           discountMonths: discAmount > 0 ? discMonths : null,
           discountReason: discAmount > 0 ? discLabel : null,
           status: allPaid ? 'PAID' : 'PENDING_PAYMENT',
+          registeredAt: registeredAt ?? undefined,
           notes: 'Ditambahkan oleh admin/staff.',
         },
       });

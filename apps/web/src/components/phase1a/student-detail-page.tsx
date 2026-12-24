@@ -150,7 +150,7 @@ export function StudentDetailPage({ studentId, basePath, canManage }: { studentI
   const [discountReason, setDiscountReason] = useState('');
   const [discountMonths, setDiscountMonths] = useState('');
   const [addProgramOpen, setAddProgramOpen] = useState(false);
-  const [addForm, setAddForm] = useState({ programId: '', levelId: '', packageId: '', paymentPlan: 'MONTHLY', studentCount: '1', sessionCount: '1', startDate: '', priceOverride: '', discountAmount: '', discountMonths: '', discountReason: '' });
+  const [addForm, setAddForm] = useState({ programId: '', levelId: '', packageId: '', paymentPlan: 'MONTHLY', studentCount: '1', sessionCount: '1', startDate: '', registeredAt: '', priceOverride: '', discountAmount: '', discountMonths: '', discountReason: '' });
   // Nominal terbayar per angsuran (mode migrasi) — index 0 = angsuran ke-1.
   const [addPaidRows, setAddPaidRows] = useState<string[]>([]);
   // Tagihan kustom per angsuran — kosong = pembagian rata server. Bila satu
@@ -303,6 +303,8 @@ export function StudentDetailPage({ studentId, basePath, canManage }: { studentI
           studentCount: addProgramIsPrivat ? Number(addForm.studentCount) : undefined,
           sessionCount: addProgramIsPrivat ? Number(addForm.sessionCount) : undefined,
           startDate: addForm.startDate || undefined,
+          registeredAt:
+            addMode === 'migrasi' && addForm.registeredAt ? addForm.registeredAt : undefined,
           installmentCount:
             addProgramIsReguler && addForm.paymentPlan === 'MONTHLY' && addInstCountOverride
               ? Number(addInstCountOverride)
@@ -338,7 +340,7 @@ export function StudentDetailPage({ studentId, basePath, canManage }: { studentI
       setAddBillEdit(false);
       setAddInstCountOverride('');
       setAddDueMonths([]);
-      setAddForm({ programId: '', levelId: '', packageId: '', paymentPlan: 'MONTHLY', studentCount: '1', sessionCount: '1', startDate: '', priceOverride: '', discountAmount: '', discountMonths: '', discountReason: '' });
+      setAddForm({ programId: '', levelId: '', packageId: '', paymentPlan: 'MONTHLY', studentCount: '1', sessionCount: '1', startDate: '', registeredAt: '', priceOverride: '', discountAmount: '', discountMonths: '', discountReason: '' });
       qc.invalidateQueries({ queryKey: ['students', studentId] });
       qc.invalidateQueries({ queryKey: ['enrollments'] });
       qc.invalidateQueries({ queryKey: ['invoices'] });
@@ -815,6 +817,34 @@ export function StudentDetailPage({ studentId, basePath, canManage }: { studentI
                           {PLAN_LABEL[e.paymentPlan ?? ''] ?? 'Sesuai paket'}
                           {e.group ? ` · ${e.group.name}` : ''}
                         </p>
+                        {(() => {
+                          // Tanggal daftar efektif: registeredAt (migrasi) atau
+                          // createdAt — dipakai melacak lama berjalan siswa.
+                          const eff = e.registeredAt ?? e.createdAt;
+                          if (!eff) return null;
+                          const reg = new Date(eff);
+                          if (Number.isNaN(reg.getTime())) return null;
+                          const nowD = new Date();
+                          let months =
+                            (nowD.getFullYear() - reg.getFullYear()) * 12 +
+                            (nowD.getMonth() - reg.getMonth());
+                          if (nowD.getDate() < reg.getDate()) months -= 1;
+                          months = Math.max(0, months);
+                          return (
+                            <p className="text-xs text-muted-foreground">
+                              Terdaftar{' '}
+                              {reg.toLocaleDateString('id-ID', {
+                                day: 'numeric',
+                                month: 'short',
+                                year: 'numeric',
+                              })}
+                              {' · '}
+                              {months === 0
+                                ? 'berjalan belum 1 bulan'
+                                : `berjalan ${months} bulan`}
+                            </p>
+                          );
+                        })()}
                       </div>
                       <div className="flex shrink-0 items-center gap-1.5">
                         <Badge variant={statusMeta?.variant ?? 'outline'}>{statusMeta?.label ?? e.status}</Badge>
@@ -1131,6 +1161,31 @@ export function StudentDetailPage({ studentId, basePath, canManage }: { studentI
             ) : null}
             {addMode === 'migrasi' || (addProgramIsReguler && addForm.paymentPlan === 'MONTHLY') ? (
               <div className="flex flex-col gap-3 rounded-md border border-dashed border-brand-gold-300 bg-brand-gold-50/50 p-3">
+                {addMode === 'migrasi' ? (
+                  <div className="flex flex-col gap-1.5">
+                    <Label htmlFor="ap-registered">Tanggal daftar (wajib)</Label>
+                    <Input
+                      id="ap-registered"
+                      type="date"
+                      max={new Date().toISOString().slice(0, 10)}
+                      value={addForm.registeredAt}
+                      onChange={(e) =>
+                        setAddForm({
+                          ...addForm,
+                          registeredAt: e.target.value,
+                          // Umumnya siswa mulai membayar di bulan ia mendaftar —
+                          // salin sebagai jangkar angsuran bila belum diisi.
+                          startDate: addForm.startDate || e.target.value,
+                        })
+                      }
+                    />
+                    <p className="text-xs text-muted-foreground">
+                      Kapan siswa <b>aslinya mendaftar</b> di program ini — dipakai
+                      untuk melacak sudah berapa bulan ia berjalan. Perkiraan boleh;
+                      otomatis disalin ke tanggal mulai angsuran di bawah.
+                    </p>
+                  </div>
+                ) : null}
                 <div className="flex flex-col gap-1.5">
                   <Label htmlFor="ap-start">
                     Angsuran pertama mulai tanggal{addMode === 'migrasi' ? ' (wajib)' : ' (opsional)'}
@@ -1277,7 +1332,7 @@ export function StudentDetailPage({ studentId, basePath, canManage }: { studentI
               Batal
             </Button>
             <Button
-              disabled={!addForm.programId || !addForm.levelId || (addMode === 'migrasi' && !addForm.startDate) || addProgramM.isPending}
+              disabled={!addForm.programId || !addForm.levelId || (addMode === 'migrasi' && (!addForm.startDate || !addForm.registeredAt)) || addProgramM.isPending}
               onClick={() => addProgramM.mutate()}
             >
               {addProgramM.isPending ? 'Menyimpan…' : 'Simpan'}

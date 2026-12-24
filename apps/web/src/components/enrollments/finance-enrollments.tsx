@@ -33,6 +33,7 @@ export interface StaffEnrollment {
 	status: "PENDING_PAYMENT" | "PAID" | "ACCEPTED" | "PLACED" | "REJECTED";
 	childName: string;
 	createdAt: string;
+	registeredAt?: string | null;
 	notes: string | null;
 	student: { id: string; isActive: boolean; user: { id: string; name: string; email: string; isActive: boolean } };
 	parent: { id: string; user: { id: string; name: string; email: string; phone: string | null } };

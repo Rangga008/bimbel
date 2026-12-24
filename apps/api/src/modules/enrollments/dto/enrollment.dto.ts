@@ -308,6 +308,16 @@ export class CreateStaffEnrollmentDto {
   startDate?: string;
 
   /**
+   * Tanggal daftar asli siswa (migrasi data lama) — untuk melacak sudah
+   * berapa bulan siswa berjalan di programnya. Kosong = tanggal pendaftaran
+   * dibuat (createdAt). Biasanya sama dengan bulan angsuran pertama; bedakan
+   * bila siswa mendaftar jauh sebelum mulai membayar.
+   */
+  @IsOptional()
+  @IsDateString({}, { message: 'registeredAt harus tanggal valid (YYYY-MM-DD).' })
+  registeredAt?: string;
+
+  /**
    * Nominal yang SUDAH dibayar per angsuran (migrasi data lama) — indeks 0 =
    * angsuran pertama. Lebih akurat daripada `paidAmount` untuk pembayaran
    * yang tidak berurutan/parsial di beberapa bulan. Bila diisi, menang atas

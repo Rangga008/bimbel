@@ -526,6 +526,9 @@ model Enrollment {
   /// otomatis saat bulannya tiba (bukan langsung semua saat daftar).
   billingPlan  Json?
   notes        String?
+  /// Tanggal daftar asli — diisi manual saat migrasi data lama supaya lama
+  /// berjalan siswa bisa dilacak. null = sama dengan createdAt.
+  registeredAt DateTime?
   reviewedById String?
   reviewedAt   DateTime?
   createdAt    DateTime         @default(now())
