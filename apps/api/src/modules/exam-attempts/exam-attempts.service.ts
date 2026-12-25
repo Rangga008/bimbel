@@ -1080,9 +1080,24 @@ export class ExamAttemptsService {
 
     const attempts = await this.prisma.examAttempt.findMany({
       where: { examId },
-      include: { scoredBy: { select: { name: true } } },
+      include: {
+        scoredBy: { select: { name: true } },
+        answers: { select: { questionId: true, score: true, isCorrect: true } },
+      },
     });
     const attemptByStudent = new Map(attempts.map((a) => [a.studentId, a]));
+
+    // Kunci kolom per item — harus konsisten dengan manualEntryColumns supaya
+    // rincian hasil online terbaca di sel yang sama dengan input manual.
+    const hasSubtesItems = exam.items.some((it) => it.subtesId);
+    const subjectCount = new Set(
+      exam.items.map((it) => it.question.subject?.id).filter(Boolean),
+    ).size;
+    const keyOf = (item: (typeof exam.items)[number]): string => {
+      if (hasSubtesItems) return item.subtesId ?? 'UMUM';
+      if (subjectCount > 1) return item.question.subjectId ?? 'LAIN';
+      return 'TOTAL';
+    };
     // Siswa yang sudah punya attempt manual tapi tidak lagi di kelompok target
     // tetap ditampilkan supaya nilainya bisa dikoreksi/dihapus.
     const orphanIds = attempts.filter((a) => !studentMap.has(a.studentId)).map((a) => a.studentId);
@@ -1110,9 +1125,46 @@ export class ExamAttemptsService {
       .sort((a, b) => a.name.localeCompare(b.name, 'id'))
       .map((s) => {
         const a = attemptByStudent.get(s.id);
+        // Rincian hasil attempt ONLINE per kolom — supaya penginput bisa
+        // melihat benar berapa / skor per subtes-mapel tanpa membuka analisis.
+        let onlineResult: {
+          attemptId: string;
+          status: string;
+          scores: Record<string, { correct: number; total: number; score: number }>;
+          totalCorrect: number;
+          totalQuestions: number;
+          totalScore: number;
+          maxScore: number;
+          submittedAt: Date | null;
+        } | null = null;
+        if (a && !a.manualEntry) {
+          const ansByQ = new Map(a.answers.map((x) => [x.questionId, x]));
+          const perCol: Record<string, { correct: number; total: number; score: number }> = {};
+          for (const item of exam.items) {
+            const key = keyOf(item);
+            if (!perCol[key]) perCol[key] = { correct: 0, total: 0, score: 0 };
+            perCol[key].total += 1;
+            const ans = ansByQ.get(item.questionId);
+            if (ans) {
+              perCol[key].score += ans.score;
+              if (ans.isCorrect === true) perCol[key].correct += 1;
+            }
+          }
+          onlineResult = {
+            attemptId: a.id,
+            status: a.status,
+            scores: perCol,
+            totalCorrect: a.answers.filter((x) => x.isCorrect === true).length,
+            totalQuestions: exam.items.length,
+            totalScore: a.score,
+            maxScore: a.maxScore,
+            submittedAt: a.submittedAt,
+          };
+        }
         return {
           ...s,
           onlineAttempt: a ? !a.manualEntry : false,
+          onlineResult,
           entry: a?.manualEntry
             ? {
                 attemptId: a.id,

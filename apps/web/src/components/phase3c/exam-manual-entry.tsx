@@ -6,7 +6,6 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
 	ArrowLeft,
 	ClipboardList,
-	FileText,
 	KeyRound,
 	Loader2,
 	Printer,
@@ -15,7 +14,6 @@ import {
 	Trash2,
 	UserPlus,
 	Users,
-	X,
 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -23,6 +21,14 @@ import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { EmptyState } from "@/components/shared/empty-state";
+import {
+	Dialog,
+	DialogContent,
+	DialogDescription,
+	DialogFooter,
+	DialogHeader,
+	DialogTitle,
+} from "@/components/ui/dialog";
 import { apiFetch, apiFetchBlob, ApiError } from "@/lib/api-client";
 
 interface EntryColumn {
@@ -30,12 +36,23 @@ interface EntryColumn {
 	label: string;
 	maxScore: number;
 }
+interface OnlineResult {
+	attemptId: string;
+	status: string;
+	scores: Record<string, { correct: number; total: number; score: number }>;
+	totalCorrect: number;
+	totalQuestions: number;
+	totalScore: number;
+	maxScore: number;
+	submittedAt: string | null;
+}
 interface EntryStudent {
 	id: string;
 	name: string;
 	groupNames: string[];
 	isActive: boolean;
 	onlineAttempt: boolean;
+	onlineResult: OnlineResult | null;
 	entry: {
 		attemptId: string;
 		scores: Record<string, number>;
@@ -58,15 +75,15 @@ interface ManualEntryData {
 	columns: EntryColumn[];
 	students: EntryStudent[];
 }
-interface Candidate {
-	id: string;
-	name: string;
-	groupNames: string[];
-}
 interface SaveResult {
 	saved: number;
 	failed: number;
 	results: { studentId: string; name: string; ok: boolean; message?: string }[];
+}
+interface Candidate {
+	id: string;
+	name: string;
+	groupNames: string[];
 }
 
 /** Buka dokumen cetak HTML di tab baru (pola sama seperti halaman analisis). */
@@ -94,22 +111,28 @@ function to100(score: number, max: number) {
 	return max > 0 ? Math.round((score / max) * 100) : 0;
 }
 
+function statusLabel(status: string) {
+	if (status === "IN_PROGRESS") return "sedang mengerjakan";
+	if (status === "LOCKED") return "terkunci";
+	return "online";
+}
+
+/** Target modal — siswa kandidat penuh ATAU siswa hasil tambah manual. */
+type ModalTarget = Pick<EntryStudent, "id" | "name" | "groupNames"> &
+	Partial<Pick<EntryStudent, "onlineAttempt" | "onlineResult" | "entry">>;
+
 /**
- * Halaman input nilai manual untuk ujian kertas — grid siswa × kolom
- * (subtes/mapel). Tiap sel adalah poin dalam skala asli ujian; konversi /100
- * ditampilkan langsung untuk memudahkan pembacaan. Baris yang berubah disimpan
- * batch lewat satu tombol.
+ * Halaman input nilai manual — grid ringkasan per siswa (read-only) berisi
+ * hasil attempt online maupun nilai manual; penginputan/koreksi dilakukan
+ * per-siswa lewat modal supaya satu siswa tidak ikut terkirim saat mengedit
+ * siswa lain.
  */
 export function ExamManualEntry({ examId, basePath }: { examId: string; basePath: string }) {
 	const router = useRouter();
 	const qc = useQueryClient();
-	// draft[studentId][columnKey] = string input ("" = belum dinilai)
-	const [draft, setDraft] = useState<Record<string, Record<string, string>>>({});
-	const [notes, setNotes] = useState<Record<string, string>>({});
-	const [hydrated, setHydrated] = useState(false);
-	// Siswa tambahan manual (di luar anggota/peserta) — untuk TO/UTBK yang
-	// pesertanya lintas kelompok & jenjang lewat kode akses.
-	const [addedStudents, setAddedStudents] = useState<Candidate[]>([]);
+	// Siswa yang sedang dibuka modalnya — null = tertutup.
+	const [modalStudent, setModalStudent] = useState<ModalTarget | null>(null);
+	// Pencarian tambah siswa (lintas kelompok/jenjang — jalur kode akses TO/UTBK).
 	const [addQuery, setAddQuery] = useState("");
 	const [addDebounced, setAddDebounced] = useState("");
 	const [addOpen, setAddOpen] = useState(false);
@@ -118,6 +141,7 @@ export function ExamManualEntry({ examId, basePath }: { examId: string; basePath
 		queryKey: ["exam-manual-entry", examId],
 		queryFn: () => apiFetch<ManualEntryData>(`/exams/${examId}/manual-entry`),
 	});
+	const data = dataQ.data;
 
 	useEffect(() => {
 		const t = setTimeout(() => setAddDebounced(addQuery.trim()), 300);
@@ -133,142 +157,35 @@ export function ExamManualEntry({ examId, basePath }: { examId: string; basePath
 		enabled: addDebounced.length >= 2,
 	});
 
-	// Isi draft dari data server SEKALI saat data pertama tiba — nilai yang
-	// sudah terinput tampil terisi supaya koreksi tinggal mengubah sel yang
-	// salah. Sengaja tidak di-key ke refetch: editan yang sedang berjalan tidak
-	// boleh tertimpa refetch fokus jendela. Setelah simpan, nilai server
-	// konvergen sama dengan draft sehingga tanda kotor bersih dengan sendirinya.
-	const data = dataQ.data;
-	useEffect(() => {
-		if (!data || hydrated) return;
-		const d: Record<string, Record<string, string>> = {};
-		const n: Record<string, string> = {};
-		for (const s of data.students) {
-			d[s.id] = {};
-			for (const col of data.columns) {
-				const v = s.entry?.scores?.[col.key];
-				d[s.id][col.key] = v !== undefined && v !== null ? String(v) : "";
-			}
-			n[s.id] = s.entry?.note ?? "";
-		}
-		setDraft(d);
-		setNotes(n);
-		setHydrated(true);
-		// eslint-disable-next-line react-hooks/exhaustive-deps
-	}, [data, hydrated]);
-
-	// Daftar siswa yang dirender = kandidat server + tambahan manual yang
-	// belum tersimpan (yang sudah tersimpan otomatis muncul di data server
-	// lewat jalur attempt manual — dedupe by id).
-	const allStudents = useMemo(() => {
-		if (!data) return [] as (EntryStudent & { added?: boolean })[];
-		const serverIds = new Set(data.students.map((s) => s.id));
-		const extras = addedStudents
-			.filter((a) => !serverIds.has(a.id))
-			.map((a) => ({
-				...a,
-				isActive: true,
-				onlineAttempt: false,
-				entry: null,
-				added: true,
-			}));
-		return [
-			...data.students.map((s) => ({ ...s, added: false })),
-			...extras,
-		] as (EntryStudent & { added?: boolean })[];
-	}, [data, addedStudents]);
-
-	const dirty = useMemo(() => {
-		if (!data) return new Set<string>();
-		const out = new Set<string>();
-		for (const s of allStudents) {
-			for (const col of data.columns) {
-				const server = s.entry?.scores?.[col.key];
-				const serverStr = server !== undefined && server !== null ? String(server) : "";
-				if ((draft[s.id]?.[col.key] ?? "") !== serverStr) {
-					out.add(s.id);
-					break;
-				}
-			}
-			if (!out.has(s.id) && (notes[s.id] ?? "") !== (s.entry?.note ?? "")) out.add(s.id);
-		}
-		return out;
-	}, [data, allStudents, draft, notes]);
-
-	const totalOf = (sid: string) =>
-		(data?.columns ?? []).reduce((sum, col) => sum + (Number(draft[sid]?.[col.key]) || 0), 0);
-
-	const addStudent = (cand: Candidate) => {
-		if (!data) return;
-		if (allStudents.some((s) => s.id === cand.id)) {
-			toast.info(`${cand.name} sudah ada di daftar.`);
-			setAddQuery("");
-			setAddOpen(false);
-			return;
-		}
-		setAddedStudents((arr) => [...arr, cand]);
-		setDraft((d) => ({
-			...d,
-			[cand.id]: Object.fromEntries(data.columns.map((col) => [col.key, ""])),
-		}));
-		setNotes((n) => ({ ...n, [cand.id]: "" }));
-		setAddQuery("");
-		setAddOpen(false);
-	};
-
-	const removeAdded = (sid: string) => {
-		setAddedStudents((arr) => arr.filter((a) => a.id !== sid));
-	};
-
-	const saveM = useMutation({
-		mutationFn: () => {
-			if (!data) throw new Error("belum termuat");
-			const entries = [...dirty].map((sid) => {
-				const scores: Record<string, number> = {};
-				for (const col of data.columns) {
-					const raw = (draft[sid]?.[col.key] ?? "").trim();
-					if (raw !== "") scores[col.key] = Number(raw);
-				}
-				return { studentId: sid, scores, note: notes[sid]?.trim() || undefined };
-			});
-			return apiFetch<SaveResult>(`/exams/${examId}/manual-entry`, {
-				method: "POST",
-				body: { entries },
-			});
-		},
-		onSuccess: (res) => {
-			if (res.failed > 0) {
-				const msgs = res.results.filter((r) => !r.ok).slice(0, 3);
-				toast.warning(
-					`${res.saved} nilai tersimpan, ${res.failed} gagal — ${msgs.map((m) => `${m.name}: ${m.message}`).join("; ")}`,
-				);
-			} else {
-				toast.success(`${res.saved} nilai siswa tersimpan.`);
-			}
-			qc.invalidateQueries({ queryKey: ["exam-manual-entry", examId] });
-			qc.invalidateQueries({ queryKey: ["exam-score-recap", examId] });
-			qc.invalidateQueries({ queryKey: ["tutor-exam-score-recap", examId] });
-		},
-		onError: (e) => toast.error(e instanceof ApiError ? e.message : "Gagal menyimpan nilai."),
-	});
-
 	const resetM = useMutation({
 		mutationFn: (attemptId: string) =>
 			apiFetch(`/exam-attempts/${attemptId}`, { method: "DELETE" }),
-		onSuccess: (_res, attemptId) => {
+		onSuccess: () => {
 			toast.success("Nilai manual dihapus — baris kembali kosong.");
-			const sid = data?.students.find((s) => s.entry?.attemptId === attemptId)?.id;
-			if (sid && data) {
-				setDraft((d) => ({
-					...d,
-					[sid]: Object.fromEntries(data.columns.map((col) => [col.key, ""])),
-				}));
-				setNotes((n) => ({ ...n, [sid]: "" }));
-			}
+			setModalStudent(null);
 			qc.invalidateQueries({ queryKey: ["exam-manual-entry", examId] });
 		},
 		onError: (e) => toast.error(e instanceof ApiError ? e.message : "Gagal menghapus nilai."),
 	});
+
+	// Siswa hasil pencarian dibuka langsung di modal input — tidak perlu
+	// menambah baris dulu baru mengisi.
+	const openCandidate = (cand: Candidate) => {
+		if (!data) return;
+		const existing = data.students.find((s) => s.id === cand.id);
+		if (existing) {
+			setModalStudent(existing);
+		} else {
+			setModalStudent({ ...cand });
+		}
+		setAddQuery("");
+		setAddOpen(false);
+	};
+
+	const filledCount = useMemo(
+		() => (data ? data.students.filter((s) => s.entry || s.onlineResult).length : 0),
+		[data],
+	);
 
 	if (dataQ.isLoading) {
 		return (
@@ -291,8 +208,6 @@ export function ExamManualEntry({ examId, basePath }: { examId: string; basePath
 			</Card>
 		);
 	}
-
-	const filledCount = data.students.filter((s) => s.entry).length;
 
 	return (
 		<div className="flex flex-col gap-4">
@@ -362,9 +277,9 @@ export function ExamManualEntry({ examId, basePath }: { examId: string; basePath
 					<div className="absolute inset-x-0 top-full z-30 mt-1 overflow-hidden rounded-md border bg-popover shadow-lg">
 						{candQ.isLoading ? (
 							<div className="px-3 py-2 text-xs text-muted-foreground">Mencari…</div>
-						) : candQ.data && candQ.data.filter((c) => !allStudents.some((s) => s.id === c.id)).length > 0 ? (
+						) : candQ.data && candQ.data.filter((c) => !data.students.some((s) => s.id === c.id)).length > 0 ? (
 							candQ.data
-								.filter((c) => !allStudents.some((s) => s.id === c.id))
+								.filter((c) => !data.students.some((s) => s.id === c.id))
 								.map((c) => (
 									<button
 										key={c.id}
@@ -372,7 +287,7 @@ export function ExamManualEntry({ examId, basePath }: { examId: string; basePath
 										className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm hover:bg-muted"
 										onMouseDown={(e) => {
 											e.preventDefault();
-											addStudent(c);
+											openCandidate(c);
 										}}
 									>
 										<UserPlus className="size-3.5 shrink-0 text-muted-foreground" />
@@ -398,12 +313,12 @@ export function ExamManualEntry({ examId, basePath }: { examId: string; basePath
 			{data.exam.groupCount + data.exam.participantCount === 0 ? (
 				<div className="rounded-md border border-dashed px-3 py-2 text-xs text-muted-foreground">
 					Ujian ini belum menargetkan kelompok maupun peserta — daftar diambil dari anggota
-					kelompok target & peserta kode akses. Tambahkan siswa lewat pencarian di atas, atau
+					kelompok target &amp; peserta kode akses. Tambahkan siswa lewat pencarian di atas, atau
 					atur target lewat Edit ujian.
 				</div>
 			) : null}
 
-			{allStudents.length === 0 ? (
+			{data.students.length === 0 ? (
 				<Card>
 					<CardContent className="py-10">
 						<EmptyState
@@ -416,9 +331,9 @@ export function ExamManualEntry({ examId, basePath }: { examId: string; basePath
 			) : (
 				<>
 					<div className="rounded-md border border-dashed border-brand-gold-300 bg-brand-gold-50/50 px-3 py-2 text-xs text-muted-foreground">
-						Isi poin per kolom sesuai skala aslinya (mis. 18 dari maks 20) — konversi /100
-						tertampil otomatis. Kosongkan sel yang memang belum dinilai. Baris yang berubah
-						disimpan sekaligus lewat tombol Simpan di bawah.
+						Ketuk baris siswa untuk menginput atau mengoreksi nilainya — penyimpanan
+						dilakukan per-siswa lewat modal, bukan sekaligus. Siswa berlabel online
+						sudah mengerjakan di aplikasi; hasilnya tampil read-only di sini.
 					</div>
 					<Card className="overflow-hidden">
 						<CardContent className="overflow-x-auto p-0">
@@ -438,103 +353,70 @@ export function ExamManualEntry({ examId, basePath }: { examId: string; basePath
 												<span className="block font-normal text-muted-foreground">maks {data.exam.maxScore}</span>
 											</th>
 										) : null}
+										<th className="px-3 py-2 whitespace-nowrap">Benar</th>
 										<th className="px-3 py-2">/100</th>
-										<th className="px-3 py-2 min-w-[140px]">Catatan</th>
-										<th className="px-3 py-2" />
+										<th className="px-3 py-2 min-w-[120px]">Catatan</th>
 									</tr>
 								</thead>
 								<tbody>
-									{allStudents.map((s) => {
-										const total = totalOf(s.id);
-										const isDirty = dirty.has(s.id);
+									{data.students.map((s) => {
+										const onl = s.onlineResult;
+										const man = s.entry;
+										const total = onl ? onl.totalScore : man ? man.total : null;
 										return (
 											<tr
 												key={s.id}
-												className={`border-b last:border-0 ${isDirty ? "bg-brand-gold-50/40" : ""}`}
+												className="cursor-pointer border-b last:border-0 hover:bg-muted/40"
+												title="Ketuk untuk membuka input/rekap nilai siswa ini"
+												onClick={() => setModalStudent(s)}
 											>
 												<td className="sticky left-0 bg-card px-3 py-1.5">
-													<div className="font-medium leading-tight">
-														{s.name}
-														{s.added ? (
-															<span className="ml-1.5 rounded bg-brand-gold-100 px-1 py-0.5 text-[10px] font-normal text-brand-gold-800">
-																ditambahkan
-															</span>
-														) : null}
-													</div>
+													<div className="font-medium leading-tight">{s.name}</div>
 													<div className="text-[11px] text-muted-foreground">
 														{s.groupNames.join(", ") || "-"}
-														{s.entry?.scoredByName ? ` · diinput ${s.entry.scoredByName}` : ""}
-														{s.onlineAttempt ? " · attempt online" : ""}
+														{man?.scoredByName ? ` · diinput ${man.scoredByName}` : ""}
+														{onl ? ` · ${statusLabel(onl.status)}` : ""}
 													</div>
 												</td>
 												{data.columns.map((col) => {
-													const val = draft[s.id]?.[col.key] ?? "";
-													const over = val !== "" && Number(val) > col.maxScore;
+													const oc = onl?.scores?.[col.key];
+													const mv = man?.scores?.[col.key];
 													return (
-														<td key={col.key} className="px-2 py-1.5">
-															<Input
-																type="number"
-																min={0}
-																max={col.maxScore}
-																disabled={s.onlineAttempt}
-																value={val}
-																aria-label={`${col.label} — ${s.name}`}
-																className={`h-8 w-20 tabular-nums ${over ? "border-destructive" : ""}`}
-																onChange={(e) =>
-																	setDraft((d) => ({
-																		...d,
-																		[s.id]: { ...(d[s.id] ?? {}), [col.key]: e.target.value },
-																	}))
-																}
-															/>
+														<td key={col.key} className="px-3 py-1.5 tabular-nums">
+															{onl ? (
+																<>
+																	<span className="font-medium">{oc?.score ?? 0}</span>
+																	<span className="block text-[11px] text-muted-foreground">
+																		benar {oc?.correct ?? 0}/{oc?.total ?? 0}
+																	</span>
+																</>
+															) : mv !== undefined && mv !== null ? (
+																<span className="font-medium">{mv}</span>
+															) : (
+																<span className="text-muted-foreground">—</span>
+															)}
 														</td>
 													);
 												})}
 												{data.columns.length > 1 ? (
-													<td className="px-3 py-1.5 font-medium tabular-nums">{total}</td>
+													<td className="px-3 py-1.5 font-medium tabular-nums">
+														{total !== null ? total : <span className="font-normal text-muted-foreground">—</span>}
+													</td>
 												) : null}
+												<td className="px-3 py-1.5 tabular-nums">
+													{onl ? (
+														<span>
+															{onl.totalCorrect}/{onl.totalQuestions}
+														</span>
+													) : (
+														<span className="text-muted-foreground">—</span>
+													)}
+												</td>
 												<td className="px-3 py-1.5 tabular-nums text-muted-foreground">
-													{to100(total, data.exam.maxScore)}
+													{total !== null ? to100(total, data.exam.maxScore) : "—"}
 												</td>
-												<td className="px-2 py-1.5">
-													<Input
-														value={notes[s.id] ?? ""}
-														disabled={s.onlineAttempt}
-														placeholder="opsional"
-														aria-label={`Catatan — ${s.name}`}
-														className="h-8 text-xs"
-														onChange={(e) =>
-															setNotes((n) => ({ ...n, [s.id]: e.target.value }))
-														}
-													/>
-												</td>
-												<td className="px-2 py-1.5">
-													{s.entry ? (
-														<Button
-															size="sm"
-															variant="ghost"
-															className="h-7 px-2 text-destructive hover:text-destructive"
-															title="Hapus nilai manual siswa ini"
-															disabled={resetM.isPending}
-															onClick={() => {
-																if (window.confirm(`Hapus nilai ${s.name}? Baris kembali kosong.`)) {
-																	resetM.mutate(s.entry!.attemptId);
-																}
-															}}
-														>
-															<Trash2 className="size-3.5" />
-														</Button>
-													) : s.added ? (
-														<Button
-															size="sm"
-															variant="ghost"
-															className="h-7 px-2"
-															title="Batalkan penambahan siswa ini"
-															onClick={() => removeAdded(s.id)}
-														>
-															<X className="size-3.5" />
-														</Button>
-													) : null}
+												<td className="max-w-[180px] truncate px-3 py-1.5 text-xs text-muted-foreground">
+													{man?.note || "—"}
 												</td>
 											</tr>
 										);
@@ -543,21 +425,247 @@ export function ExamManualEntry({ examId, basePath }: { examId: string; basePath
 							</table>
 						</CardContent>
 					</Card>
-					<div className="sticky bottom-3 flex items-center gap-3">
-						<Button
-							className="gap-1.5 shadow-lg"
-							disabled={dirty.size === 0 || saveM.isPending}
-							onClick={() => saveM.mutate()}
-						>
-							{saveM.isPending ? <Loader2 className="size-4 animate-spin" /> : <Save className="size-4" />}
-							Simpan {dirty.size > 0 ? `${dirty.size} baris berubah` : ""}
-						</Button>
-						{dirty.size > 0 ? (
-							<span className="text-xs text-muted-foreground">Baris berubah ditandai warna kuning.</span>
-						) : null}
-					</div>
 				</>
 			)}
+
+			{modalStudent ? (
+					<StudentScoreModal
+						key={modalStudent.id}
+						examId={examId}
+						columns={data.columns}
+						maxScore={data.exam.maxScore}
+						student={modalStudent}
+						onClose={() => setModalStudent(null)}
+						onDelete={(attemptId) => resetM.mutate(attemptId)}
+						deletePending={resetM.isPending}
+					/>
+			) : null}
 		</div>
+	);
+}
+
+/**
+ * Modal nilai per-siswa. Tiga mode:
+ * - online  : siswa sudah mengerjakan di aplikasi — rekap read-only per kolom.
+ * - input   : siswa belum punya nilai — form input per kolom + catatan.
+ * - koreksi : sudah ada nilai manual — form terisi, bisa disimpan/dihapus.
+ * Penyimpanan mengirim SATU siswa saja ke endpoint batch.
+ */
+function StudentScoreModal({
+	examId,
+	columns,
+	maxScore,
+	student,
+	onClose,
+	onDelete,
+	deletePending,
+}: {
+	examId: string;
+	columns: EntryColumn[];
+	maxScore: number;
+	student: ModalTarget;
+	onClose: () => void;
+	onDelete: (attemptId: string) => void;
+	deletePending: boolean;
+}) {
+	const qc = useQueryClient();
+	const onl = student.onlineResult ?? null;
+	const man = student.entry ?? null;
+	const readOnly = !!onl;
+
+	const [scores, setScores] = useState<Record<string, string>>(() => {
+		const init: Record<string, string> = {};
+		for (const col of columns) {
+			const v = man?.scores?.[col.key];
+			init[col.key] = v !== undefined && v !== null ? String(v) : "";
+		}
+		return init;
+	});
+	const [note, setNote] = useState(man?.note ?? "");
+	const [saveError, setSaveError] = useState<string | null>(null);
+
+	const total = columns.reduce((sum, col) => sum + (Number(scores[col.key]) || 0), 0);
+	const hasInput = columns.some((col) => (scores[col.key] ?? "").trim() !== "");
+
+	const saveM = useMutation({
+		mutationFn: () => {
+			const clean: Record<string, number> = {};
+			for (const col of columns) {
+				const raw = (scores[col.key] ?? "").trim();
+				if (raw !== "") clean[col.key] = Number(raw);
+			}
+			return apiFetch<SaveResult>(`/exams/${examId}/manual-entry`, {
+				method: "POST",
+				body: { entries: [{ studentId: student.id, scores: clean, note: note.trim() || undefined }] },
+			});
+		},
+		onSuccess: (res) => {
+			const mine = res.results.find((r) => r.studentId === student.id);
+			if (res.failed > 0 || (mine && !mine.ok)) {
+				setSaveError(mine?.message ?? "Nilai gagal disimpan.");
+				return;
+			}
+			toast.success(`Nilai ${student.name} tersimpan.`);
+			qc.invalidateQueries({ queryKey: ["exam-manual-entry", examId] });
+			qc.invalidateQueries({ queryKey: ["exam-score-recap", examId] });
+			qc.invalidateQueries({ queryKey: ["tutor-exam-score-recap", examId] });
+			onClose();
+		},
+		onError: (e) => setSaveError(e instanceof ApiError ? e.message : "Gagal menyimpan nilai."),
+	});
+
+	return (
+		<Dialog open onOpenChange={(o) => { if (!o) onClose(); }}>
+			<DialogContent className="sm:max-w-md">
+				<DialogHeader>
+					<DialogTitle>{student.name}</DialogTitle>
+					<DialogDescription>
+						{student.groupNames.join(", ") || "Tanpa kelompok"}
+						{man?.scoredByName ? ` · diinput ${man.scoredByName}` : ""}
+						{onl ? ` · dikerjakan ${statusLabel(onl.status)}` : ""}
+					</DialogDescription>
+				</DialogHeader>
+
+				{readOnly && onl ? (
+					<div className="flex flex-col gap-3">
+						<div className="rounded-md border px-3 py-2 text-xs text-muted-foreground">
+							Siswa ini sudah mengerjakan ujian secara online — hasilnya read-only.
+							Bila nilainya harus diganti manual, reset attempt dulu lewat proctoring.
+						</div>
+						<table className="w-full text-sm">
+							<thead>
+								<tr className="border-b text-xs text-muted-foreground">
+									<th className="py-1 text-left font-medium">Kolom</th>
+									<th className="py-1 text-center font-medium">Benar</th>
+									<th className="py-1 text-right font-medium">Skor</th>
+								</tr>
+							</thead>
+							<tbody>
+								{columns.map((col) => {
+									const oc = onl.scores?.[col.key];
+									return (
+										<tr key={col.key} className="border-b last:border-0">
+											<td className="py-1.5">{col.label}</td>
+											<td className="py-1.5 text-center tabular-nums">
+												{oc?.correct ?? 0}/{oc?.total ?? 0}
+											</td>
+											<td className="py-1.5 text-right font-medium tabular-nums">
+												{oc?.score ?? 0}
+												<span className="text-xs font-normal text-muted-foreground"> / {col.maxScore}</span>
+											</td>
+										</tr>
+									);
+								})}
+								<tr className="font-medium">
+									<td className="py-1.5">Total</td>
+									<td className="py-1.5 text-center tabular-nums">
+										{onl.totalCorrect}/{onl.totalQuestions}
+									</td>
+									<td className="py-1.5 text-right tabular-nums">
+										{onl.totalScore}
+										<span className="text-xs font-normal text-muted-foreground"> / {maxScore}</span>
+										<span className="ml-2 text-xs font-normal text-muted-foreground">
+											({to100(onl.totalScore, maxScore)}/100)
+										</span>
+									</td>
+								</tr>
+							</tbody>
+						</table>
+					</div>
+				) : (
+					<div className="flex flex-col gap-3">
+						<div className="flex flex-col gap-2.5">
+							{columns.map((col) => {
+								const val = scores[col.key] ?? "";
+								const over = val !== "" && Number(val) > col.maxScore;
+								return (
+									<label key={col.key} className="flex items-center gap-3">
+										<span className="min-w-0 flex-1 text-sm">
+											{col.label}
+											<span className="block text-[11px] text-muted-foreground">maks {col.maxScore}</span>
+										</span>
+										<Input
+											type="number"
+											min={0}
+											max={col.maxScore}
+											value={val}
+											aria-label={`${col.label} — ${student.name}`}
+											className={`h-9 w-24 tabular-nums ${over ? "border-destructive" : ""}`}
+											onChange={(e) => setScores((sc) => ({ ...sc, [col.key]: e.target.value }))}
+										/>
+									</label>
+								);
+							})}
+							{columns.length > 1 ? (
+								<div className="flex items-center gap-3 border-t pt-2.5 text-sm font-medium">
+									<span className="flex-1">
+										Total
+										<span className="block text-[11px] font-normal text-muted-foreground">maks {maxScore}</span>
+									</span>
+									<span className="w-24 text-right tabular-nums">
+										{total}
+										<span className="ml-1 text-xs font-normal text-muted-foreground">
+											({to100(total, maxScore)}/100)
+										</span>
+									</span>
+								</div>
+							) : null}
+							<label className="flex flex-col gap-1 text-sm">
+								<span className="text-xs text-muted-foreground">Catatan (opsional)</span>
+								<Input
+									value={note}
+									placeholder="mis. susulan, remedial, titipan"
+									aria-label={`Catatan — ${student.name}`}
+									onChange={(e) => setNote(e.target.value)}
+								/>
+							</label>
+						</div>
+						{saveError ? (
+							<div className="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive">
+								{saveError}
+							</div>
+						) : null}
+					</div>
+				)}
+
+				<DialogFooter className="flex-row justify-between gap-2 sm:justify-between">
+					<div>
+						{man && !readOnly ? (
+							<Button
+								type="button"
+								variant="ghost"
+								className="text-destructive hover:text-destructive"
+								disabled={deletePending}
+								onClick={() => {
+									if (window.confirm(`Hapus nilai ${student.name}? Baris kembali kosong.`)) {
+										onDelete(man.attemptId);
+									}
+								}}
+							>
+								<Trash2 className="size-4" /> Hapus nilai
+							</Button>
+						) : null}
+					</div>
+					<div className="flex gap-2">
+						<Button type="button" variant="outline" onClick={onClose}>
+							Tutup
+						</Button>
+						{!readOnly ? (
+							<Button
+								type="button"
+								disabled={!hasInput || saveM.isPending}
+								onClick={() => {
+									setSaveError(null);
+									saveM.mutate();
+								}}
+							>
+								{saveM.isPending ? <Loader2 className="size-4 animate-spin" /> : <Save className="size-4" />}
+								Simpan
+							</Button>
+						) : null}
+					</div>
+				</DialogFooter>
+			</DialogContent>
+		</Dialog>
 	);
 }
