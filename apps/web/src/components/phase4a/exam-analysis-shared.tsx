@@ -37,7 +37,8 @@ export interface ScoreRecapRow {
 	cells: Array<{ key: string; correct: number; total: number; score: number; maxScore: number }>;
 	totalScore: number;
 	maxScore: number;
-	totalCorrect: number;
+	totalCorrect: number | null;
+	manualEntry?: boolean;
 	percentage: number;
 	submittedAt: string | null;
 }
@@ -340,7 +341,7 @@ export function ScoreRecapTable({ data }: { data: ScoreRecapData }) {
 								{r.cells.map((c, j) => (
 									<td key={j} className="px-3 py-2 tabular-nums">{score100(c.score, c.maxScore)}/100</td>
 								))}
-								<td className="px-3 py-2 tabular-nums">{r.totalCorrect}</td>
+								<td className="px-3 py-2 tabular-nums">{r.totalCorrect ?? "—"}</td>
 								<td className="px-3 py-2 tabular-nums font-semibold">{r.totalScore}/{r.maxScore}</td>
 								<td className="px-3 py-2 tabular-nums">
 									<Badge variant={accuracyVariant(r.percentage)}>{r.percentage}%</Badge>

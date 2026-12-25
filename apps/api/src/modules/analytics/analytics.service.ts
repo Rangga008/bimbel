@@ -333,6 +333,14 @@ export class AnalyticsService {
     });
     if (!exam) throw new ForbiddenException('Ujian tidak ditemukan.');
     if (exam.createdBy === actor.id) return;
+    // Tutor pengampu kelompok target ujian berhak melihat analisisnya —
+    // diperlukan untuk memantau hasil ujian kertas kelas bawah.
+    if (scope.groupIds.length) {
+      const targeted = await this.prisma.examGroup.count({
+        where: { examId, groupId: { in: scope.groupIds } },
+      });
+      if (targeted > 0) return;
+    }
     if (!exam.programId && !exam.levelId && !exam.subjectId) {
       throw new ForbiddenException(
         'Ujian global hanya bisa diakses admin akademik/owner.',
@@ -1062,6 +1070,21 @@ export class AnalyticsService {
           if (ans.isCorrect === true) cell.correct += 1;
         }
       }
+      // Attempt input-manual (ujian kertas): tidak ada jawaban per butir —
+      // skor sel dibaca dari manualScores berdasarkan kunci kolom yang sama.
+      // Kolom yang kuncinya tidak ada di input dibiarkan 0 (edge multi-
+      // kategori); total baris tetap akurat karena memakai a.score.
+      const manualScores = (a as { manualScores?: Record<string, number> | null }).manualScores;
+      const isManual = (a as { manualEntry?: boolean }).manualEntry === true;
+      if (isManual && manualScores) {
+        for (const c of columns) {
+          const v = manualScores[c.key];
+          if (typeof v === 'number') {
+            const cell = cells.get(c.key)!;
+            cell.score = v;
+          }
+        }
+      }
       const totalScore = a.score;
       const pct = a.maxScore > 0 ? Math.round((a.score / a.maxScore) * 100) : 0;
       return {
@@ -1072,7 +1095,8 @@ export class AnalyticsService {
         cells: columns.map((c) => ({ key: c.key, ...cells.get(c.key)! })),
         totalScore,
         maxScore: a.maxScore,
-        totalCorrect: a.answers.filter((x) => x.isCorrect === true).length,
+        totalCorrect: isManual ? null : a.answers.filter((x) => x.isCorrect === true).length,
+        manualEntry: isManual,
         percentage: pct,
         submittedAt: a.submittedAt,
       };
@@ -1105,7 +1129,12 @@ export class AnalyticsService {
     actor?: AuthenticatedUser,
   ) {
     await this.assertExamScope(actor, examId);
-    const { exam, attempts } = await this.loadExamRecapBase(examId, groupId);
+    const { exam, attempts: allAttempts } = await this.loadExamRecapBase(examId, groupId);
+    // Attempt input-manual (ujian kertas) tidak punya jawaban per butir —
+    // barisnya hanya berisi tanda strip dan mengaburkan rekap, jadi dikeluarkan.
+    const attempts = allAttempts.filter(
+      (a) => (a as { manualEntry?: boolean }).manualEntry !== true,
+    );
 
     // Kunci per soal: huruf opsi benar (A,B,…) / kunci isian / label esai.
     const optionLetters = new Map<string, string>();
@@ -1203,6 +1232,7 @@ export class AnalyticsService {
       questions: exam.items.map((item, i) => ({
         no: i + 1,
         type: item.question.type,
+        subtesName: item.subtes?.name ?? null,
         content: item.question.content,
         imageUrl: item.question.imageUrl,
         stimulus: item.question.stimulus,
@@ -1285,14 +1315,14 @@ export class AnalyticsService {
             ? Math.round((cell.score / cell.maxScore) * 100)
             : 0;
         nilaiPerSubtes.push(nilai);
-        values.push(cell.correct, cell.score, nilai);
+        values.push(r.manualEntry ? "—" : cell.correct, cell.score, nilai);
       }
       const avg = nilaiPerSubtes.length
         ? Math.round(
             nilaiPerSubtes.reduce((s, v) => s + v, 0) / nilaiPerSubtes.length,
           )
         : 0;
-      values.push(r.totalCorrect, avg);
+      values.push(r.totalCorrect ?? "—", avg);
       row.values = values;
       row.getCell(4).alignment = { wrapText: true, vertical: 'top' };
     });
@@ -1473,8 +1503,16 @@ table.dt{border-collapse:collapse;font-size:11px;margin:4px 0}
     ]
       .filter(Boolean)
       .join(' · ');
+    let prevSubtes: string | null | undefined;
     const qs = sheet.questions
       .map((q) => {
+        // Heading seksi saat subtes berganti (soal non-subtes: q.subtesName
+        // null — heading hanya muncul bila ujian memang bersubtes).
+        let secHdr = '';
+        if (q.subtesName !== undefined && q.subtesName !== prevSubtes) {
+          prevSubtes = q.subtesName;
+          if (q.subtesName) secHdr = `<div class="sechdr">${esc(q.subtesName)}</div>`;
+        }
         const opts = q.options
           .map(
             (o) =>
@@ -1489,13 +1527,13 @@ table.dt{border-collapse:collapse;font-size:11px;margin:4px 0}
           sheet.withKey && (q.answerKey || q.explanation || q.explanationImageUrl)
             ? `<div class="key">${q.answerKey ? `<b>Kunci:</b> ${esc(q.answerKey)}<br>` : ''}${q.explanation ? `<b>Pembahasan:</b> ${richText(q.explanation)}` : ''}${q.explanationImageUrl ? `<img src="${esc(q.explanationImageUrl)}">` : ''}</div>`
             : '';
-        return `<div class="q"><div class="qh"><span class="qn">${q.no}.</span><div>${stim}<div>${richText(q.content)}</div>${q.imageUrl ? `<img src="${esc(q.imageUrl)}">` : ''}<div class="opts">${opts}</div>${key}</div></div></div>`;
+        return `${secHdr}<div class="q"><div class="qh"><span class="qn">${q.no}.</span><div>${stim}<div>${richText(q.content)}</div>${q.imageUrl ? `<img src="${esc(q.imageUrl)}">` : ''}<div class="opts">${opts}</div>${key}</div></div></div>`;
       })
       .join('');
     return this.printDoc(
       `Soal — ${e.title}`,
       `<div class="hdr"><div><h1>${esc(e.title)}</h1><div class="sub">${esc(meta)} · ${fmtDateId(e.scheduledStartAt)} · ${sheet.questions.length} soal${sheet.withKey ? ' · DENGAN KUNCI' : ''}</div></div></div>${qs}`,
-      '.stim{background:#f8fafc;border:1px solid #e2e8f0;border-radius:6px;padding:8px 10px;margin-bottom:8px}.optimg{display:inline-block;max-width:220px;max-height:140px;vertical-align:middle;margin:2px 0}',
+      '.stim{background:#f8fafc;border:1px solid #e2e8f0;border-radius:6px;padding:8px 10px;margin-bottom:8px}.optimg{display:inline-block;max-width:220px;max-height:140px;vertical-align:middle;margin:2px 0}.sechdr{font-weight:700;font-size:14px;margin:18px 0 8px;padding:6px 10px;background:#e2e8f0;border-radius:6px;text-transform:uppercase;letter-spacing:.03em;page-break-after:avoid}',
       origin,
     );
   }
@@ -1557,9 +1595,13 @@ td,th{padding:2px 4px;font-size:10px}`,
         return (
           `<tr><td class="ctr">${i + 1}</td><td>${esc(r.name)}</td><td>${esc(r.school)}</td>` +
           r.cells
-            .map((c, ci) => `<td class="ctr">${c.correct}/${c.total}</td><td class="ctr">${c.score}</td><td class="ctr">${nilai[ci]}</td>`)
+            .map((c, ci) => {
+              // Baris input-manual tidak punya hitungan benar/total per butir.
+              const benar = r.manualEntry ? '—' : `${c.correct}/${c.total}`;
+              return `<td class="ctr">${benar}</td><td class="ctr">${c.score}</td><td class="ctr">${nilai[ci]}</td>`;
+            })
             .join('') +
-          `<td class="ctr">${r.totalCorrect}</td><td class="ctr"><b>${avg}</b></td></tr>`
+          `<td class="ctr">${r.totalCorrect ?? "—"}</td><td class="ctr"><b>${avg}</b></td></tr>`
         );
       })
       .join('');

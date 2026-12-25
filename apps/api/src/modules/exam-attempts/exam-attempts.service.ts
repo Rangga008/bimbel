@@ -14,7 +14,7 @@ import { ExamsService } from '../exams/exams.service';
 import { PointTransactionsService } from '../point-transactions/point-transactions.service';
 import { POINT_AWARD_QUEUE } from '../point-transactions/point-award.consumer';
 import { QueueService } from '../../common/queue/queue.service';
-import { SaveExamAnswerDto, SubmitExamDto } from './dto/exam-attempt.dto';
+import { SaveExamAnswerDto, SaveManualScoresDto, SubmitExamDto } from './dto/exam-attempt.dto';
 import type { AuthenticatedUser } from '../auth/types/authenticated-user.type';
 
 /**
@@ -938,6 +938,267 @@ export class ExamAttemptsService {
    * auto-submit menangkapnya (status ENDED tetap memblokir jawaban baru).
    */
   /** Batasi tutor ke ujian dalam scope mengampunya (delegasi ke ExamsService). */
+  /**
+   * Kolom input nilai manual — CERMINAN recapColumns di analytics: subtes bila
+   * ujian bersubtes, mapel bila multi-mapel, satu kolom total selebihnya.
+   * Menjaga kunci tetap sama supaya rekap analisis tinggal membaca manualScores
+   * berdasarkan kunci kolomnya. (multi-kategori tanpa subtes/mapel = edge case
+   * yang degradasinya hanya pada sel kolom, total tetap benar.)
+   */
+  private manualEntryColumns(exam: {
+    items: {
+      subtesId: string | null;
+      points: number;
+      subtes?: { id: string; name: string; sortOrder: number } | null;
+      question: { subjectId?: string | null; subject?: { id: string; name: string } | null };
+    }[];
+  }) {
+    type Col = { key: string; label: string; maxScore: number };
+    const sum = new Map<string, number>();
+    const add = (key: string, pts: number) => sum.set(key, (sum.get(key) ?? 0) + pts);
+    if (exam.items.some((it) => it.subtesId)) {
+      const meta = new Map<string, { name: string; sortOrder: number }>();
+      for (const it of exam.items) {
+        const key = it.subtesId ?? 'UMUM';
+        if (it.subtes) meta.set(it.subtesId!, { name: it.subtes.name, sortOrder: it.subtes.sortOrder });
+        add(key, it.points);
+      }
+      const cols: Col[] = [...meta.entries()]
+        .sort((a, b) => a[1].sortOrder - b[1].sortOrder)
+        .map(([key, m]) => ({ key, label: m.name, maxScore: sum.get(key) ?? 0 }));
+      if (sum.has('UMUM')) cols.push({ key: 'UMUM', label: 'Umum', maxScore: sum.get('UMUM') ?? 0 });
+      return cols;
+    }
+    const subjects = new Map<string, string>();
+    for (const it of exam.items) {
+      const s = it.question.subject;
+      if (s) subjects.set(s.id, s.name);
+    }
+    if (subjects.size > 1) {
+      for (const it of exam.items) add(it.question.subjectId ?? 'LAIN', it.points);
+      const cols: Col[] = [...subjects.entries()].map(([key, label]) => ({
+        key,
+        label,
+        maxScore: sum.get(key) ?? 0,
+      }));
+      if (sum.has('LAIN')) cols.push({ key: 'LAIN', label: 'Lainnya', maxScore: sum.get('LAIN') ?? 0 });
+      return cols;
+    }
+    const total = exam.items.reduce((s, it) => s + it.points, 0);
+    return [{ key: 'TOTAL', label: 'Nilai', maxScore: total }];
+  }
+
+  /**
+   * Data grid input nilai manual untuk satu ujian kertas: daftar kolom
+   * (subtes/mapel/total + skor maksimalnya) dan daftar siswa kandidat —
+   * anggota gabungan kelompok target ujian — berikut nilai yang sudah
+   * terinput (untuk koreksi) dan penanda attempt online (tidak boleh ditimpa).
+   */
+  async getManualEntry(examId: string, actor?: AuthenticatedUser) {
+    await this.assertExamScope(actor, examId);
+    const exam = await this.prisma.exam.findUnique({
+      where: { id: examId },
+      include: {
+        items: {
+          orderBy: { sortOrder: 'asc' },
+          include: {
+            subtes: { select: { id: true, name: true, sortOrder: true } },
+            question: {
+              select: {
+                subjectId: true,
+                subject: { select: { id: true, name: true } },
+              },
+            },
+          },
+        },
+        groups: {
+          include: {
+            group: {
+              select: {
+                id: true,
+                name: true,
+                members: {
+                  include: {
+                    student: {
+                      select: { id: true, isActive: true, user: { select: { name: true } } },
+                    },
+                  },
+                },
+              },
+            },
+          },
+        },
+      },
+    });
+    if (!exam) throw new NotFoundException('Ujian tidak ditemukan.');
+    const columns = this.manualEntryColumns(exam);
+
+    // Siswa kandidat = anggota kelompok target (union, tanpa duplikat).
+    const studentMap = new Map<string, { id: string; name: string; groupNames: string[]; isActive: boolean }>();
+    for (const eg of exam.groups) {
+      for (const m of eg.group.members) {
+        const cur = studentMap.get(m.student.id);
+        if (cur) {
+          if (!cur.groupNames.includes(eg.group.name)) cur.groupNames.push(eg.group.name);
+        } else {
+          studentMap.set(m.student.id, {
+            id: m.student.id,
+            name: m.student.user.name,
+            groupNames: [eg.group.name],
+            isActive: m.student.isActive,
+          });
+        }
+      }
+    }
+
+    const attempts = await this.prisma.examAttempt.findMany({
+      where: { examId },
+      include: { scoredBy: { select: { name: true } } },
+    });
+    const attemptByStudent = new Map(attempts.map((a) => [a.studentId, a]));
+    // Siswa yang sudah punya attempt manual tapi tidak lagi di kelompok target
+    // tetap ditampilkan supaya nilainya bisa dikoreksi/dihapus.
+    const orphanIds = attempts.filter((a) => !studentMap.has(a.studentId)).map((a) => a.studentId);
+    if (orphanIds.length) {
+      const orphans = await this.prisma.student.findMany({
+        where: { id: { in: orphanIds } },
+        select: {
+          id: true,
+          isActive: true,
+          user: { select: { name: true } },
+          groupMembers: { select: { group: { select: { name: true } } } },
+        },
+      });
+      for (const st of orphans) {
+        studentMap.set(st.id, {
+          id: st.id,
+          name: st.user.name,
+          groupNames: st.groupMembers.map((gm) => gm.group.name),
+          isActive: st.isActive,
+        });
+      }
+    }
+
+    const students = [...studentMap.values()]
+      .sort((a, b) => a.name.localeCompare(b.name, 'id'))
+      .map((s) => {
+        const a = attemptByStudent.get(s.id);
+        return {
+          ...s,
+          onlineAttempt: a ? !a.manualEntry : false,
+          entry: a?.manualEntry
+            ? {
+                attemptId: a.id,
+                scores: (a.manualScores as Record<string, number> | null) ?? {},
+                total: a.score,
+                note: a.scoreNote,
+                scoredByName: a.scoredBy?.name ?? null,
+                scoredAt: a.scoredAt,
+              }
+            : null,
+        };
+      });
+
+    return {
+      exam: {
+        id: exam.id,
+        title: exam.title,
+        paperBased: exam.paperBased,
+        maxScore: exam.maxScore,
+        status: exam.status,
+        groupCount: exam.groups.length,
+      },
+      columns,
+      students,
+    };
+  }
+
+  /**
+   * Simpan nilai manual batch — upsert satu attempt manual per siswa.
+   * Attempt online yang sudah ada TIDAK boleh ditimpa (dilewati + dilaporkan).
+   * Skor divalidasi terhadap maksimum kolomnya; nilai tidak valid ditolak
+   * dengan pesan yang menyebut siswanya.
+   */
+  async saveManualScores(examId: string, dto: SaveManualScoresDto, actor?: AuthenticatedUser) {
+    await this.assertExamScope(actor, examId);
+    const grid = await this.getManualEntry(examId, actor);
+    const colMap = new Map(grid.columns.map((col) => [col.key, col]));
+    const studentMap = new Map(grid.students.map((s) => [s.id, s]));
+    const exam = await this.prisma.exam.findUnique({
+      where: { id: examId },
+      select: { scheduledStartAt: true, maxScore: true },
+    });
+    if (!exam) throw new NotFoundException('Ujian tidak ditemukan.');
+    const now = new Date();
+
+    const results: { studentId: string; name: string; ok: boolean; message?: string }[] = [];
+    let saved = 0;
+    for (const entry of dto.entries) {
+      const s = studentMap.get(entry.studentId);
+      if (!s) {
+        results.push({ studentId: entry.studentId, name: '?', ok: false, message: 'Bukan anggota kelompok target ujian ini.' });
+        continue;
+      }
+      if (s.onlineAttempt) {
+        results.push({ studentId: s.id, name: s.name, ok: false, message: 'Sudah punya attempt online — reset dulu bila harus diganti manual.' });
+        continue;
+      }
+      // Validasi tiap skor terhadap kolomnya.
+      const clean: Record<string, number> = {};
+      let invalid: string | null = null;
+      for (const [key, raw] of Object.entries(entry.scores ?? {})) {
+        const col = colMap.get(key);
+        if (!col) { invalid = `kolom "${key}" tidak dikenal`; break; }
+        const n = typeof raw === 'number' ? raw : Number(raw);
+        if (!Number.isFinite(n) || n < 0) { invalid = `skor ${col.label} tidak valid`; break; }
+        if (n > col.maxScore) { invalid = `skor ${col.label} ${n} melebihi maksimal ${col.maxScore}`; break; }
+        clean[key] = Math.round(n);
+      }
+      if (invalid) {
+        results.push({ studentId: s.id, name: s.name, ok: false, message: invalid });
+        continue;
+      }
+      if (!Object.keys(clean).length) {
+        results.push({ studentId: s.id, name: s.name, ok: false, message: 'Tidak ada nilai yang diisi.' });
+        continue;
+      }
+      const total = Object.values(clean).reduce((sum, v) => sum + v, 0);
+      const data = {
+        status: 'SUBMITTED' as const,
+        manualEntry: true,
+        manualScores: clean,
+        score: total,
+        maxScore: exam.maxScore,
+        submittedAt: now,
+        scoredById: actor?.id ?? null,
+        scoredAt: now,
+        scoreNote: entry.note?.trim() || null,
+      };
+      const existing = await this.prisma.examAttempt.findFirst({
+        where: { examId, studentId: s.id },
+      });
+      if (existing) {
+        await this.prisma.examAttempt.update({ where: { id: existing.id }, data });
+      } else {
+        await this.prisma.examAttempt.create({
+          data: {
+            examId,
+            studentId: s.id,
+            startedAt: exam.scheduledStartAt,
+            ...data,
+          },
+        });
+      }
+      saved += 1;
+      results.push({ studentId: s.id, name: s.name, ok: true });
+    }
+    return {
+      saved,
+      failed: results.filter((r) => !r.ok).length,
+      results,
+    };
+  }
+
   private async assertExamScope(
     actor: AuthenticatedUser | undefined,
     examId: string,
@@ -952,7 +1213,7 @@ export class ExamAttemptsService {
       },
     });
     if (!exam) throw new NotFoundException('Ujian tidak ditemukan.');
-    await this.exams.assertExamScope(actor, exam);
+    await this.exams.assertExamScope(actor, { id: examId, ...exam });
   }
 
   async endExam(examId: string, actor?: AuthenticatedUser) {

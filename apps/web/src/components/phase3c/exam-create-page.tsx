@@ -49,6 +49,7 @@ export function buildExamPayload(form: ExamFormState) {
     shuffleQuestions: form.shuffleQuestions,
     showResultImmediately: form.showResultImmediately,
     isPublic: form.isPublic,
+    paperBased: form.paperBased,
     notes: form.notes || undefined,
     groupIds: form.groupIds,
     // Selalu kirim `subtes` — array kosong membersihkan subtes lama saat

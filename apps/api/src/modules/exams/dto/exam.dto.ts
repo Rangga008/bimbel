@@ -91,6 +91,11 @@ export class CreateExamDto {
   @IsBoolean()
   shuffleQuestions?: boolean;
 
+  /** Ujian kertas: siswa tidak mengerjakan online — nilai diinput manual. */
+  @IsOptional()
+  @IsBoolean()
+  paperBased?: boolean;
+
   @IsOptional()
   @IsString()
   notes?: string;
@@ -187,6 +192,11 @@ export class UpdateExamDto {
   @IsOptional()
   @IsBoolean()
   shuffleQuestions?: boolean;
+
+  /** Ujian kertas: siswa tidak mengerjakan online — nilai diinput manual. */
+  @IsOptional()
+  @IsBoolean()
+  paperBased?: boolean;
 
   @IsOptional()
   @IsString()

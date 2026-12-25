@@ -20,7 +20,7 @@ import { PERMISSION_CODES } from '../rbac/permissions.constants';
 import { AuditService } from '../../common/audit/audit.service';
 import { ExamAttemptsService } from './exam-attempts.service';
 import { ExamAutoSubmitService } from './exam-auto-submit.service';
-import { SaveExamAnswerDto, SubmitExamDto } from './dto/exam-attempt.dto';
+import { SaveExamAnswerDto, SaveManualScoresDto, SubmitExamDto } from './dto/exam-attempt.dto';
 
 @Controller()
 @UseGuards(JwtAuthGuard, PermissionsGuard)
@@ -133,6 +133,41 @@ export class ExamAttemptsController {
     @CurrentUser() actor: AuthenticatedUser,
   ) {
     return this.attempts.getExamAttempts(examId, actor);
+  }
+
+  /**
+   * Grid input nilai manual (ujian kertas): kolom subtes/mapel + siswa
+   * anggota kelompok target beserta nilai yang sudah terinput.
+   */
+  @Get('exams/:examId/manual-entry')
+  @RequirePermissions(PERMISSION_CODES.EXAM_MANAGE)
+  getManualEntry(
+    @Param('examId') examId: string,
+    @CurrentUser() actor: AuthenticatedUser,
+  ) {
+    return this.attempts.getManualEntry(examId, actor);
+  }
+
+  /** Simpan nilai manual batch — upsert attempt manual per siswa. */
+  @Post('exams/:examId/manual-entry')
+  @RequirePermissions(PERMISSION_CODES.EXAM_MANAGE)
+  async saveManualEntry(
+    @Param('examId') examId: string,
+    @Body() dto: SaveManualScoresDto,
+    @CurrentUser() actor: AuthenticatedUser,
+    @Req() req: Request,
+  ) {
+    const result = await this.attempts.saveManualScores(examId, dto, actor);
+    await this.audit.log({
+      actorId: actor.id,
+      action: 'EXAM_MANUAL_SCORES_SAVED',
+      entity: 'Exam',
+      entityId: examId,
+      newData: { saved: result.saved, failed: result.failed },
+      ipAddress: req.ip,
+      userAgent: req.headers['user-agent'],
+    });
+    return result;
   }
 
   /** Detail jawaban attempt untuk koreksi manual (esai/isian singkat). */

@@ -64,6 +64,7 @@ export interface ExamRow {
   accessCode?: string | null;
   /** true = tampil di halaman publik /tryout. */
   isPublic?: boolean;
+  paperBased?: boolean;
   notes: string | null;
   createdBy: string;
   createdAt: string;
@@ -227,6 +228,7 @@ export interface CreateExamDto {
   showResultImmediately?: boolean;
   /** true = tampil di halaman publik /tryout. */
   isPublic?: boolean;
+  paperBased?: boolean;
   notes?: string;
   questionIds?: string[];
   points?: number[];
@@ -254,6 +256,7 @@ export interface UpdateExamDto {
   showResultImmediately?: boolean;
   /** true = tampil di halaman publik /tryout. */
   isPublic?: boolean;
+  paperBased?: boolean;
   notes?: string;
   questionIds?: string[];
   points?: number[];

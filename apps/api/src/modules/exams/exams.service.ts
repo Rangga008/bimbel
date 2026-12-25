@@ -65,6 +65,9 @@ export class ExamsService {
               { programId: { in: scope.programIds } },
               { levelId: { in: scope.levelIds } },
               { createdBy: actor.id },
+              // Ujian yang menarget kelompok yang dia ampu — jalur utama
+              // ujian kertas kelas bawah (sering tanpa taksonomi).
+              { groups: { some: { groupId: { in: scope.groupIds } } } },
             ],
           },
         ];
@@ -85,6 +88,13 @@ export class ExamsService {
           ],
         },
       ];
+      // Ujian kertas bukan untuk dikerjakan online — sembunyikan dari daftar
+      // siswa. Pemegang exam.view (staf) tetap melihatnya untuk dikelola;
+      // akun multi-peran yang sedang melihat sebagai siswa pun disaring di sini
+      // hanya bila tidak memegang hak staf.
+      if (!actor.permissions.includes(PERMISSION_CODES.EXAM_VIEW)) {
+        where.paperBased = false;
+      }
     }
 
     return this.prisma.exam.findMany({
@@ -151,8 +161,17 @@ export class ExamsService {
     if (!exam) throw new NotFoundException('Ujian tidak ditemukan.');
     if (actor) {
       const scope = await this.tutorScope.for(actor);
-      if (scope)
-        this.tutorScope.assertContentRef(scope, exam.programId, exam.levelId, exam.subjectId);
+      if (scope) {
+        // Tutor pengampu kelompok target ujian boleh melihat detailnya —
+        // diperlukan untuk menginput nilai manual ujian kertas.
+        const targeted = scope.groupIds.length
+          ? await this.prisma.examGroup.count({
+              where: { examId: exam.id, groupId: { in: scope.groupIds } },
+            })
+          : 0;
+        if (!targeted)
+          this.tutorScope.assertContentRef(scope, exam.programId, exam.levelId, exam.subjectId);
+      }
     }
     return exam;
   }
@@ -369,6 +388,7 @@ export class ExamsService {
           durationMinutes: dto.durationMinutes,
           proctoringEnabled: dto.proctoringEnabled ?? true,
           shuffleQuestions: dto.shuffleQuestions ?? false,
+          paperBased: dto.paperBased ?? false,
           showResultImmediately: dto.showResultImmediately ?? false,
           isPublic: dto.isPublic ?? false,
           notes: dto.notes?.trim(),
@@ -441,6 +461,7 @@ export class ExamsService {
   async assertExamScope(
     actor: AuthenticatedUser | undefined,
     exam: {
+      id?: string;
       programId: string | null;
       levelId: string | null;
       subjectId: string | null;
@@ -452,6 +473,15 @@ export class ExamsService {
     if (scope) {
       // Ujian yang dibuat tutor ini sendiri selalu boleh dia kelola.
       if (exam.createdBy === actor.id) return;
+      // Ujian yang menarget kelompok yang dia ampu adalah wilayahnya —
+      // walau taksonominya kosong/di luar ampuan. Ini jalur utama ujian
+      // kertas kelas bawah yang umumnya hanya menarget kelompok.
+      if (exam.id && scope.groupIds.length) {
+        const targeted = await this.prisma.examGroup.count({
+          where: { examId: exam.id, groupId: { in: scope.groupIds } },
+        });
+        if (targeted > 0) return;
+      }
       // Ujian global (tanpa jenjang/mapel) adalah wilayah admin — tutor
       // tidak boleh mengubahnya lewat celah "konten umum".
       if (!exam.programId && !exam.levelId && !exam.subjectId) {
@@ -561,6 +591,7 @@ export class ExamsService {
             durationMinutes: dto.durationMinutes,
             proctoringEnabled: dto.proctoringEnabled,
             shuffleQuestions: dto.shuffleQuestions,
+            paperBased: dto.paperBased,
             showResultImmediately: dto.showResultImmediately,
             isPublic: dto.isPublic,
             notes: dto.notes?.trim(),
@@ -601,6 +632,7 @@ export class ExamsService {
         durationMinutes: dto.durationMinutes,
         proctoringEnabled: dto.proctoringEnabled,
         shuffleQuestions: dto.shuffleQuestions,
+        paperBased: dto.paperBased,
         showResultImmediately: dto.showResultImmediately,
         isPublic: dto.isPublic,
         notes: dto.notes?.trim(),
@@ -677,6 +709,11 @@ export class ExamsService {
       },
     });
     if (!exam) throw new NotFoundException('Ujian tidak ditemukan.');
+    if (exam.paperBased) {
+      throw new BadRequestException(
+        'Ujian ini dikerjakan di kertas — nilai akan diinput oleh tutor/admin.',
+      );
+    }
     if (exam.status !== 'PUBLISHED') {
       throw new BadRequestException('Ujian belum tersedia untuk dikerjakan.');
     }
@@ -850,6 +887,10 @@ export class ExamsService {
     // Ujian yang dibuka via kode akses mem-bypass seluruh scope
     // jenjang/mapel/kelompok — itulah jalur peserta luar.
     const where: Record<string, unknown> = {
+      // Ujian kertas tidak pernah tampil di daftar siswa — dikerjakan di
+      // kertas, nilai diinput manual oleh tutor/admin. Berlaku untuk semua
+      // cabang OR (status umum, participant, maupun riwayat attempt).
+      paperBased: false,
       OR: [
         { OR: statusOr },
         ...(studentId

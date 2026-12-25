@@ -46,6 +46,7 @@ export function toForm(exam: ExamRow): ExamFormState {
     shuffleQuestions: exam.shuffleQuestions ?? false,
     showResultImmediately: exam.showResultImmediately ?? false,
     isPublic: exam.isPublic ?? false,
+    paperBased: exam.paperBased ?? false,
     notes: exam.notes || '',
     // Mode subtes → soal dipetakan per subtesId; mode biasa → semua item.
     subtes: hasSubtes

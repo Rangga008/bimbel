@@ -4,7 +4,7 @@ import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useRouter } from 'next/navigation';
 import { toast } from 'sonner';
-import { CalendarClock, CircleAlert, FileCheck2, FileQuestion, KeyRound, MonitorCheck, Pause, Pencil, Play, Plus, RefreshCw, Search, Send, Settings2, Star, StopCircle, Trash2, Users } from 'lucide-react';
+import { CalendarClock, ClipboardPen, CircleAlert, FileCheck2, FileQuestion, KeyRound, MonitorCheck, Pause, Pencil, Play, Plus, RefreshCw, Search, Send, Settings2, Star, StopCircle, Trash2, Users } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { ConfirmDialog } from '@/components/shared/confirm-dialog';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
@@ -291,6 +291,7 @@ export function ExamsManager({ canManage, basePath = '/ujian' }: ExamsManagerPro
                     <CardTitle className="flex flex-wrap items-center gap-2">
                       {exam.title}
                       {getStatusBadge(exam.status)}
+                      {exam.paperBased && <Badge variant="secondary" title="Ujian kertas — dikerjakan offline, nilai diinput manual"><ClipboardPen className="size-3" /> Kertas</Badge>}
                       {exam.category && <Badge variant="outline"><Tag />{categoryLabel(exam.category, catsQ.data)}</Badge>}
                     </CardTitle>
                     {exam.description && <p className="text-sm text-muted-foreground">{exam.description}</p>}
@@ -329,6 +330,16 @@ export function ExamsManager({ canManage, basePath = '/ujian' }: ExamsManagerPro
                   </div>
                 </div>
                 <div className="flex flex-wrap gap-2">
+                  {canManage && (
+                    <Button
+                      size="sm"
+                      variant={exam.paperBased ? "default" : "outline"}
+                      title="Input nilai manual per subtes/mapel — untuk ujian kertas"
+                      onClick={() => router.push(`${basePath}/${exam.id}/nilai`)}
+                    >
+                      <ClipboardPen /> Input Nilai
+                    </Button>
+                  )}
                   {(canManage || canUnlockProctoring) && (
                     <Button
                       size="sm"

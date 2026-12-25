@@ -111,6 +111,8 @@ export interface ExamFormState {
   showResultImmediately: boolean;
   /** true = ujian tampil di halaman publik /tryout (peserta luar). */
   isPublic: boolean;
+  /** Ujian kertas: siswa tidak mengerjakan online — nilai diinput manual. */
+  paperBased: boolean;
   notes: string;
   /** Mode biasa — soal langsung milik ujian. */
   questionIds: string[];
@@ -135,6 +137,7 @@ export function emptyExamForm(): ExamFormState {
     shuffleQuestions: false,
     showResultImmediately: false,
     isPublic: false,
+    paperBased: false,
     notes: '',
     questionIds: [],
     subtes: [],
@@ -574,6 +577,28 @@ export function ExamForm({
             </p>
           )}
         </div>
+
+        <label
+          htmlFor="ex-paper"
+          className="flex cursor-pointer items-start gap-3 rounded-lg border border-border p-3"
+        >
+          <input
+            id="ex-paper"
+            type="checkbox"
+            checked={form.paperBased}
+            onChange={(e) => onChange({ ...form, paperBased: e.target.checked })}
+            className="mt-0.5 h-4 w-4 accent-emerald-600"
+          />
+          <span className="flex flex-col gap-0.5">
+            <span className="text-sm font-medium">Ujian kertas (offline)</span>
+            <span className="text-xs text-muted-foreground">
+              Untuk kelas bawah yang tidak memegang HP: soal dicetak dari sistem,
+              dikerjakan di kertas, lalu nilai diinput manual per subtes/mapel oleh
+              tutor/admin. Ujian tidak tampil di daftar ujian online siswa dan tidak
+              bisa dikerjakan lewat aplikasi.
+            </span>
+          </span>
+        </label>
 
         <label
           htmlFor="ex-proctoring"

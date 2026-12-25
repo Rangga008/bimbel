@@ -45,6 +45,7 @@ model User {
   passwordResetOtps PasswordResetOtp[]
   reviewedEnrollments Enrollment[] @relation("EnrollmentReviewer")
   reviewedFormSubmissions FormSubmission[] @relation("FormSubmissionReviewer")
+  manualScoreEntries ExamAttempt[] @relation("ManualScoreEntry")
   feedbackEntries FeedbackEntry[] @relation("FeedbackAuthor")
   sessionFeedbacks SessionFeedback[] @relation("SessionFeedbackAuthor")
 
@@ -1643,6 +1644,10 @@ model Exam {
   /// ExamAttempt.questionOrder supaya nomor soal konsisten di pengerjaan,
   /// refresh/resume, dan hasil akhir.
   shuffleQuestions Boolean @default(false)
+  /// Ujian kertas (kelas bawah): siswa TIDAK mengerjakan online — soal dicetak,
+  /// dikerjakan di kertas, nilai diinput manual per subtes/mapel oleh tutor/admin.
+  /// Ujian ini tidak tampil di daftar ujian online siswa dan start() ditolak server.
+  paperBased       Boolean   @default(false)
   /// Kode akses ujian — dimasukkan siswa (terutama peserta luar) untuk
   /// membuka akses ujian tanpa harus jadi anggota kelompok/jenjangnya.
   accessCode       String?   @unique
@@ -1776,9 +1781,21 @@ model ExamAttempt {
   /// aktif — null = pakai sortOrder asli. Disimpan (bukan diacak ulang)
   /// supaya refresh, unlock, dan hasil akhir konsisten.
   questionOrder   Json?
+  /// true = nilai diinput manual oleh staff (ujian kertas) — tidak ada jawaban
+  /// per butir. Skor per kolom (subtes/mapel) disimpan di manualScores.
+  manualEntry     Boolean   @default(false)
+  /// Peta skor input manual: kunci = subtesId / subjectId / 'TOTAL' (mengikuti
+  /// kolom rekap analisis), nilai = poin dalam skala poin ujian. Hanya terisi
+  /// untuk attempt manualEntry.
+  manualScores    Json?
+  /// Staff yang menginput nilai manual + waktu & catatannya (audit).
+  scoredById      String?
+  scoredAt        DateTime?
+  scoreNote       String?
 
   exam     Exam     @relation(fields: [examId], references: [id], onDelete: Cascade)
   student  Student  @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  scoredBy User?    @relation("ManualScoreEntry", fields: [scoredById], references: [id], onDelete: SetNull)
   answers  ExamAnswer[]
   subtesStates ExamAttemptSubtes[]
 
@@ -1801,7 +1818,6 @@ model ExamAttemptSubtes {
   subtesId    String
   startedAt   DateTime  @default(now())
   submittedAt DateTime?
-
   attempt ExamAttempt @relation(fields: [attemptId], references: [id], onDelete: Cascade)
   subtes  ExamSubtes  @relation(fields: [subtesId], references: [id], onDelete: Cascade)
 
