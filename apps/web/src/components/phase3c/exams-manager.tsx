@@ -1,8 +1,8 @@
 "use client";
 
-import { useState } from 'react';
+import { useCallback, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useRouter } from 'next/navigation';
+import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { toast } from 'sonner';
 import { CalendarClock, ClipboardPen, CircleAlert, FileCheck2, FileQuestion, KeyRound, MonitorCheck, Pause, Pencil, Play, Plus, RefreshCw, Search, Send, Settings2, Star, StopCircle, Trash2, Users } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -45,7 +45,25 @@ export function ExamsManager({ canManage, basePath = '/ujian' }: ExamsManagerPro
   const me = useAuthStore((s) => s.user);
   const canUnlockProctoring = me?.permissions.includes('exam_proctor.unlock') ?? false;
   const [drill, setDrill] = useDrillState();
-  const [search, setSearch] = useState('');
+  // Pencarian disinkronkan ke param URL `q` (pola sama seperti drill) — filter
+  // tidak hilang saat pengguna pindah ke halaman lain (mis. Input Nilai) lalu
+  // kembali, karena komponen termount ulang membaca URL.
+  const pathname = usePathname();
+  const searchParams = useSearchParams();
+  const [search, setSearchRaw] = useState(() => searchParams.get('q') ?? '');
+  const setSearch = useCallback(
+    (v: string) => {
+      setSearchRaw(v);
+      if (typeof window !== 'undefined') {
+        const p = new URLSearchParams(window.location.search);
+        if (v) p.set('q', v);
+        else p.delete('q');
+        const qs = p.toString();
+        window.history.replaceState(null, '', `${pathname}${qs ? `?${qs}` : ''}`);
+      }
+    },
+    [pathname],
+  );
 
   const examsQ = useQuery({
     queryKey: ['exams'],

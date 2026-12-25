@@ -11,8 +11,11 @@ import {
 	Loader2,
 	Printer,
 	Save,
+	Search,
 	Trash2,
+	UserPlus,
 	Users,
+	X,
 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -50,9 +53,15 @@ interface ManualEntryData {
 		maxScore: number;
 		status: string;
 		groupCount: number;
+		participantCount: number;
 	};
 	columns: EntryColumn[];
 	students: EntryStudent[];
+}
+interface Candidate {
+	id: string;
+	name: string;
+	groupNames: string[];
 }
 interface SaveResult {
 	saved: number;
@@ -98,10 +107,30 @@ export function ExamManualEntry({ examId, basePath }: { examId: string; basePath
 	const [draft, setDraft] = useState<Record<string, Record<string, string>>>({});
 	const [notes, setNotes] = useState<Record<string, string>>({});
 	const [hydrated, setHydrated] = useState(false);
+	// Siswa tambahan manual (di luar anggota/peserta) — untuk TO/UTBK yang
+	// pesertanya lintas kelompok & jenjang lewat kode akses.
+	const [addedStudents, setAddedStudents] = useState<Candidate[]>([]);
+	const [addQuery, setAddQuery] = useState("");
+	const [addDebounced, setAddDebounced] = useState("");
+	const [addOpen, setAddOpen] = useState(false);
 
 	const dataQ = useQuery({
 		queryKey: ["exam-manual-entry", examId],
 		queryFn: () => apiFetch<ManualEntryData>(`/exams/${examId}/manual-entry`),
+	});
+
+	useEffect(() => {
+		const t = setTimeout(() => setAddDebounced(addQuery.trim()), 300);
+		return () => clearTimeout(t);
+	}, [addQuery]);
+
+	const candQ = useQuery({
+		queryKey: ["exam-manual-entry-candidates", examId, addDebounced],
+		queryFn: () =>
+			apiFetch<Candidate[]>(
+				`/exams/${examId}/manual-entry/candidates?search=${encodeURIComponent(addDebounced)}`,
+			),
+		enabled: addDebounced.length >= 2,
 	});
 
 	// Isi draft dari data server SEKALI saat data pertama tiba — nilai yang
@@ -128,10 +157,31 @@ export function ExamManualEntry({ examId, basePath }: { examId: string; basePath
 		// eslint-disable-next-line react-hooks/exhaustive-deps
 	}, [data, hydrated]);
 
+	// Daftar siswa yang dirender = kandidat server + tambahan manual yang
+	// belum tersimpan (yang sudah tersimpan otomatis muncul di data server
+	// lewat jalur attempt manual — dedupe by id).
+	const allStudents = useMemo(() => {
+		if (!data) return [] as (EntryStudent & { added?: boolean })[];
+		const serverIds = new Set(data.students.map((s) => s.id));
+		const extras = addedStudents
+			.filter((a) => !serverIds.has(a.id))
+			.map((a) => ({
+				...a,
+				isActive: true,
+				onlineAttempt: false,
+				entry: null,
+				added: true,
+			}));
+		return [
+			...data.students.map((s) => ({ ...s, added: false })),
+			...extras,
+		] as (EntryStudent & { added?: boolean })[];
+	}, [data, addedStudents]);
+
 	const dirty = useMemo(() => {
 		if (!data) return new Set<string>();
 		const out = new Set<string>();
-		for (const s of data.students) {
+		for (const s of allStudents) {
 			for (const col of data.columns) {
 				const server = s.entry?.scores?.[col.key];
 				const serverStr = server !== undefined && server !== null ? String(server) : "";
@@ -143,10 +193,32 @@ export function ExamManualEntry({ examId, basePath }: { examId: string; basePath
 			if (!out.has(s.id) && (notes[s.id] ?? "") !== (s.entry?.note ?? "")) out.add(s.id);
 		}
 		return out;
-	}, [data, draft, notes]);
+	}, [data, allStudents, draft, notes]);
 
 	const totalOf = (sid: string) =>
 		(data?.columns ?? []).reduce((sum, col) => sum + (Number(draft[sid]?.[col.key]) || 0), 0);
+
+	const addStudent = (cand: Candidate) => {
+		if (!data) return;
+		if (allStudents.some((s) => s.id === cand.id)) {
+			toast.info(`${cand.name} sudah ada di daftar.`);
+			setAddQuery("");
+			setAddOpen(false);
+			return;
+		}
+		setAddedStudents((arr) => [...arr, cand]);
+		setDraft((d) => ({
+			...d,
+			[cand.id]: Object.fromEntries(data.columns.map((col) => [col.key, ""])),
+		}));
+		setNotes((n) => ({ ...n, [cand.id]: "" }));
+		setAddQuery("");
+		setAddOpen(false);
+	};
+
+	const removeAdded = (sid: string) => {
+		setAddedStudents((arr) => arr.filter((a) => a.id !== sid));
+	};
 
 	const saveM = useMutation({
 		mutationFn: () => {
@@ -225,7 +297,18 @@ export function ExamManualEntry({ examId, basePath }: { examId: string; basePath
 	return (
 		<div className="flex flex-col gap-4">
 			<div className="flex flex-wrap items-center gap-3">
-				<Button variant="outline" size="sm" onClick={() => router.push(basePath)}>
+				<Button
+					variant="outline"
+					size="sm"
+					title="Kembali ke daftar ujian — filter yang tadi dipakai tetap terjaga"
+					onClick={() => {
+						// router.back() memulihkan daftar beserta filter/halaman yang
+						// sedang dipakai; fallback ke basePath bila halaman ini dibuka
+						// langsung tanpa riwayat (mis. dari tautan eksternal).
+						if (window.history.length > 1) router.back();
+						else router.push(basePath);
+					}}
+				>
 					<ArrowLeft className="size-4" /> Kembali
 				</Button>
 				<div className="min-w-0 flex-1">
@@ -259,23 +342,74 @@ export function ExamManualEntry({ examId, basePath }: { examId: string; basePath
 				</div>
 			</div>
 
-			{data.exam.groupCount === 0 ? (
+			{/* Tambah siswa manual — untuk peserta lintas kelompok/jenjang yang
+			    belum terdaftar sebagai peserta (mis. TO/UTBK via kode akses). */}
+			<div className="relative z-20 max-w-md">
+				<Search className="pointer-events-none absolute left-2.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+				<Input
+					value={addQuery}
+					placeholder="Tambah siswa dari kelompok lain — ketik nama…"
+					aria-label="Cari siswa untuk ditambahkan ke input nilai"
+					className="pl-8"
+					onChange={(e) => {
+						setAddQuery(e.target.value);
+						setAddOpen(true);
+					}}
+					onFocus={() => setAddOpen(true)}
+					onBlur={() => setTimeout(() => setAddOpen(false), 150)}
+				/>
+				{addOpen && addDebounced.length >= 2 ? (
+					<div className="absolute inset-x-0 top-full z-30 mt-1 overflow-hidden rounded-md border bg-popover shadow-lg">
+						{candQ.isLoading ? (
+							<div className="px-3 py-2 text-xs text-muted-foreground">Mencari…</div>
+						) : candQ.data && candQ.data.filter((c) => !allStudents.some((s) => s.id === c.id)).length > 0 ? (
+							candQ.data
+								.filter((c) => !allStudents.some((s) => s.id === c.id))
+								.map((c) => (
+									<button
+										key={c.id}
+										type="button"
+										className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm hover:bg-muted"
+										onMouseDown={(e) => {
+											e.preventDefault();
+											addStudent(c);
+										}}
+									>
+										<UserPlus className="size-3.5 shrink-0 text-muted-foreground" />
+										<span className="min-w-0 flex-1">
+											<span className="block truncate font-medium">{c.name}</span>
+											{c.groupNames.length ? (
+												<span className="block truncate text-[11px] text-muted-foreground">
+													{c.groupNames.join(", ")}
+												</span>
+											) : null}
+										</span>
+									</button>
+								))
+						) : (
+							<div className="px-3 py-2 text-xs text-muted-foreground">
+								Tidak ada siswa aktif yang cocok.
+							</div>
+						)}
+					</div>
+				) : null}
+			</div>
+
+			{data.exam.groupCount + data.exam.participantCount === 0 ? (
+				<div className="rounded-md border border-dashed px-3 py-2 text-xs text-muted-foreground">
+					Ujian ini belum menargetkan kelompok maupun peserta — daftar diambil dari anggota
+					kelompok target & peserta kode akses. Tambahkan siswa lewat pencarian di atas, atau
+					atur target lewat Edit ujian.
+				</div>
+			) : null}
+
+			{allStudents.length === 0 ? (
 				<Card>
 					<CardContent className="py-10">
 						<EmptyState
 							icon={Users}
-							title="Ujian belum ditargetkan ke kelompok"
-							description="Daftar siswa input nilai diambil dari anggota kelompok target ujian. Atur kelompok target dulu lewat Kelola/Edit ujian."
-						/>
-					</CardContent>
-				</Card>
-			) : data.students.length === 0 ? (
-				<Card>
-					<CardContent className="py-10">
-						<EmptyState
-							icon={Users}
-							title="Kelompok target belum beranggota"
-							description="Belum ada siswa di kelompok target ujian ini."
+							title="Belum ada siswa di daftar input"
+							description="Daftar terisi otomatis dari anggota kelompok target & peserta kode akses. Gunakan pencarian di atas untuk menambah siswa manual."
 						/>
 					</CardContent>
 				</Card>
@@ -310,7 +444,7 @@ export function ExamManualEntry({ examId, basePath }: { examId: string; basePath
 									</tr>
 								</thead>
 								<tbody>
-									{data.students.map((s) => {
+									{allStudents.map((s) => {
 										const total = totalOf(s.id);
 										const isDirty = dirty.has(s.id);
 										return (
@@ -319,7 +453,14 @@ export function ExamManualEntry({ examId, basePath }: { examId: string; basePath
 												className={`border-b last:border-0 ${isDirty ? "bg-brand-gold-50/40" : ""}`}
 											>
 												<td className="sticky left-0 bg-card px-3 py-1.5">
-													<div className="font-medium leading-tight">{s.name}</div>
+													<div className="font-medium leading-tight">
+														{s.name}
+														{s.added ? (
+															<span className="ml-1.5 rounded bg-brand-gold-100 px-1 py-0.5 text-[10px] font-normal text-brand-gold-800">
+																ditambahkan
+															</span>
+														) : null}
+													</div>
 													<div className="text-[11px] text-muted-foreground">
 														{s.groupNames.join(", ") || "-"}
 														{s.entry?.scoredByName ? ` · diinput ${s.entry.scoredByName}` : ""}
@@ -382,6 +523,16 @@ export function ExamManualEntry({ examId, basePath }: { examId: string; basePath
 															}}
 														>
 															<Trash2 className="size-3.5" />
+														</Button>
+													) : s.added ? (
+														<Button
+															size="sm"
+															variant="ghost"
+															className="h-7 px-2"
+															title="Batalkan penambahan siswa ini"
+															onClick={() => removeAdded(s.id)}
+														>
+															<X className="size-3.5" />
 														</Button>
 													) : null}
 												</td>

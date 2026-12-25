@@ -1028,6 +1028,20 @@ export class ExamAttemptsService {
             },
           },
         },
+        // Peserta individu — jalur kode akses/try out: siswa didaftarkan
+        // per-orang dan bisa berasal dari kelompok & jenjang yang berbeda.
+        participants: {
+          include: {
+            student: {
+              select: {
+                id: true,
+                isActive: true,
+                user: { select: { name: true } },
+                groupMembers: { select: { group: { select: { name: true } } } },
+              },
+            },
+          },
+        },
       },
     });
     if (!exam) throw new NotFoundException('Ujian tidak ditemukan.');
@@ -1048,6 +1062,19 @@ export class ExamAttemptsService {
             isActive: m.student.isActive,
           });
         }
+      }
+    }
+
+    // Peserta individu (kode akses) — union ke kandidat. groupNames diambil
+    // dari keanggotaan mereka yang sebenarnya, bukan kelompok target ujian.
+    for (const ep of exam.participants) {
+      if (!studentMap.has(ep.student.id)) {
+        studentMap.set(ep.student.id, {
+          id: ep.student.id,
+          name: ep.student.user.name,
+          groupNames: ep.student.groupMembers.map((gm) => gm.group.name),
+          isActive: ep.student.isActive,
+        });
       }
     }
 
@@ -1107,6 +1134,7 @@ export class ExamAttemptsService {
         maxScore: exam.maxScore,
         status: exam.status,
         groupCount: exam.groups.length,
+        participantCount: exam.participants.length,
       },
       columns,
       students,
@@ -1119,11 +1147,43 @@ export class ExamAttemptsService {
    * Skor divalidasi terhadap maksimum kolomnya; nilai tidak valid ditolak
    * dengan pesan yang menyebut siswanya.
    */
+  /**
+   * Pencarian siswa aktif untuk fitur "tambah siswa" di grid input nilai —
+   * dipakai saat peserta ujian (mis. TO/UTBK via kode akses) lintas kelompok
+   * & jenjang. Ter-scope ujian seperti grid; mengembalikan info minimal.
+   */
+  async searchManualEntryCandidates(examId: string, search: string, actor?: AuthenticatedUser) {
+    await this.assertExamScope(actor, examId);
+    const term = (search ?? '').trim();
+    if (term.length < 2) return [];
+    const rows = await this.prisma.student.findMany({
+      where: {
+        isActive: true,
+        NOT: { user: { email: { endsWith: '@deleted.local' } } },
+        user: { name: { contains: term, mode: 'insensitive' } },
+      },
+      select: {
+        id: true,
+        user: { select: { name: true } },
+        groupMembers: { select: { group: { select: { name: true } } }, take: 3 },
+      },
+      take: 10,
+    });
+    return rows.map((st) => ({
+      id: st.id,
+      name: st.user.name,
+      groupNames: st.groupMembers.map((gm) => gm.group.name),
+    }));
+  }
+
   async saveManualScores(examId: string, dto: SaveManualScoresDto, actor?: AuthenticatedUser) {
     await this.assertExamScope(actor, examId);
     const grid = await this.getManualEntry(examId, actor);
     const colMap = new Map(grid.columns.map((col) => [col.key, col]));
-    const studentMap = new Map(grid.students.map((s) => [s.id, s]));
+    const studentMap = new Map<
+      string,
+      { id: string; name: string; groupNames: string[]; isActive: boolean; onlineAttempt: boolean }
+    >(grid.students.map((s) => [s.id, s]));
     const exam = await this.prisma.exam.findUnique({
       where: { id: examId },
       select: { scheduledStartAt: true, maxScore: true },
@@ -1131,12 +1191,39 @@ export class ExamAttemptsService {
     if (!exam) throw new NotFoundException('Ujian tidak ditemukan.');
     const now = new Date();
 
+    // Siswa di luar daftar kandidat (bukan anggota/peserta) tetap bisa
+    // dinilai bila siswa aktif yang valid — alur "tambah siswa dari kelompok
+    // lain" untuk TO/UTBK yang pesertanya lintas kelompok & jenjang.
+    const extraIds = dto.entries
+      .map((e) => e.studentId)
+      .filter((id) => !studentMap.has(id));
+    const extraStudents = extraIds.length
+      ? await this.prisma.student.findMany({
+          where: { id: { in: extraIds } },
+          select: { id: true, isActive: true, user: { select: { name: true } } },
+        })
+      : [];
+    const extraMap = new Map(extraStudents.map((st) => [st.id, st]));
+
     const results: { studentId: string; name: string; ok: boolean; message?: string }[] = [];
     let saved = 0;
     for (const entry of dto.entries) {
-      const s = studentMap.get(entry.studentId);
+      let s = studentMap.get(entry.studentId);
       if (!s) {
-        results.push({ studentId: entry.studentId, name: '?', ok: false, message: 'Bukan anggota kelompok target ujian ini.' });
+        const ext = extraMap.get(entry.studentId);
+        if (ext && ext.isActive) {
+          s = { id: ext.id, name: ext.user.name, groupNames: [], isActive: true, onlineAttempt: false };
+          studentMap.set(ext.id, s);
+        }
+      }
+      if (!s) {
+        const ext = extraMap.get(entry.studentId);
+        results.push({
+          studentId: entry.studentId,
+          name: ext?.user.name ?? '?',
+          ok: false,
+          message: ext ? 'Siswa tidak aktif.' : 'Siswa tidak ditemukan / bukan peserta ujian ini.',
+        });
         continue;
       }
       if (s.onlineAttempt) {

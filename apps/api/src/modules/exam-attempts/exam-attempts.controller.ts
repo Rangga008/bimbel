@@ -7,6 +7,7 @@ import {
   Patch,
   Post,
   Put,
+  Query,
   Req,
   UseGuards,
 } from '@nestjs/common';
@@ -146,6 +147,17 @@ export class ExamAttemptsController {
     @CurrentUser() actor: AuthenticatedUser,
   ) {
     return this.attempts.getManualEntry(examId, actor);
+  }
+
+  /** Pencarian siswa untuk fitur "tambah siswa" di grid input nilai. */
+  @Get('exams/:examId/manual-entry/candidates')
+  @RequirePermissions(PERMISSION_CODES.EXAM_MANAGE)
+  searchManualEntryCandidates(
+    @Param('examId') examId: string,
+    @Query('search') search: string,
+    @CurrentUser() actor: AuthenticatedUser,
+  ) {
+    return this.attempts.searchManualEntryCandidates(examId, search ?? '', actor);
   }
 
   /** Simpan nilai manual batch — upsert attempt manual per siswa. */
